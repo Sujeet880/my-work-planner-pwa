@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Bell, Plus, Search } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Plus, Search, X } from 'lucide-react';
 
 export interface DashboardHeaderProps {
   greeting: string;
@@ -7,7 +7,6 @@ export interface DashboardHeaderProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
   onNewTask: () => void;
-  notificationMessage?: string;
 }
 
 export function DashboardHeader({
@@ -16,86 +15,63 @@ export function DashboardHeader({
   searchQuery,
   onSearchChange,
   onNewTask,
-  notificationMessage = 'All tasks and systems synced.',
 }: DashboardHeaderProps) {
   const [searchOpen, setSearchOpen] = useState(false);
-  const [showNotificationToast, setShowNotificationToast] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchToggleRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (searchOpen) {
+      searchInputRef.current?.focus();
+    }
+  }, [searchOpen]);
 
   const handleToggleSearch = () => {
-    setSearchOpen((prev) => !prev);
-    if (searchOpen && searchQuery) {
+    if (searchOpen) {
       onSearchChange('');
+      setSearchOpen(false);
+    } else {
+      setSearchOpen(true);
     }
-  };
-
-  const handleToggleNotification = () => {
-    setShowNotificationToast(true);
-    setTimeout(() => setShowNotificationToast(false), 3000);
   };
 
   return (
     <div className="space-y-3">
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-[#1A1F2C]">
+          <h1 className="text-2xl font-bold tracking-tight text-[#1A1F2C] sm:text-3xl">
             {greeting}
           </h1>
-          <p className="mt-1 text-sm font-medium text-[#7E8B9B]">
+          <p className="mt-1 text-sm font-medium text-[#667085]">
             {formattedDate}
           </p>
         </div>
 
-        {/* Floating Toolbar Controls */}
+        {/* Toolbar Controls — single global New task on mobile lives in AppShell */}
         <div className="flex items-center gap-2.5 sm:gap-3">
-          {/* Search Trigger */}
           <button
+            ref={searchToggleRef}
             type="button"
             onClick={handleToggleSearch}
-            aria-label="Toggle task search"
-            className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-all cursor-pointer ${
-              searchOpen
-                ? 'border-[#2F65F6] bg-white text-[#2F65F6] shadow-[0_4px_12px_rgba(47,101,246,0.15)]'
-                : 'border-white/80 bg-white/80 text-[#7E8B9B] shadow-[0_2px_8px_rgba(25,45,100,0.04)] backdrop-blur-md hover:bg-white hover:text-[#1A1F2C] hover:shadow-[0_4px_12px_rgba(25,45,100,0.08)]'
+            aria-label={searchOpen ? 'Close task search' : 'Search tasks'}
+            aria-expanded={searchOpen}
+            className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-all cursor-pointer ${
+              searchOpen || searchQuery
+                ? 'border-[#2F65F6] bg-[#EDF2FE] text-[#2F65F6]'
+                : 'border-[#E4E7EC] bg-white text-[#667085] hover:bg-[#F8FAFD] hover:text-[#1A1F2C]'
             }`}
           >
-            <Search className="h-4 w-4" />
+            <Search className="h-4 w-4" aria-hidden="true" />
           </button>
 
-          {/* Notifications Button */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={handleToggleNotification}
-              aria-label="Notifications"
-              className="relative flex h-10 w-10 items-center justify-center rounded-2xl border border-white/80 bg-white/80 text-[#7E8B9B] shadow-[0_2px_8px_rgba(25,45,100,0.04)] backdrop-blur-md transition-all hover:bg-white hover:text-[#1A1F2C] hover:shadow-[0_4px_12px_rgba(25,45,100,0.08)] cursor-pointer"
-            >
-              <Bell className="h-4 w-4" />
-              <span
-                className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-[#2F65F6] ring-2 ring-white"
-                aria-hidden="true"
-              />
-            </button>
-
-            {/* Subtle Notification Toast */}
-            {showNotificationToast && (
-              <div
-                role="status"
-                className="absolute right-0 top-12 z-50 w-64 rounded-2xl border border-[#E9ECF5] bg-white p-3 text-xs text-[#1A1F2C] shadow-[0_8px_24px_rgba(25,45,100,0.12)] backdrop-blur-md animate-in fade-in slide-in-from-top-1"
-              >
-                <div className="font-semibold text-[#2F65F6]">Workspace Notifications</div>
-                <p className="mt-0.5 text-[#7E8B9B]">{notificationMessage}</p>
-              </div>
-            )}
-          </div>
-
-          {/* Primary Action Button: + New task */}
+          {/* Desktop Primary Action Button */}
           <button
             type="button"
             onClick={onNewTask}
             aria-label="Create new task"
-            className="flex items-center gap-2 rounded-full bg-[#2F65F6] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_4px_14px_rgba(47,101,246,0.35)] transition-all hover:bg-[#2554DB] hover:shadow-[0_6px_20px_rgba(47,101,246,0.45)] cursor-pointer active:scale-95"
+            className="hidden lg:inline-flex items-center gap-2 rounded-full bg-[#2F65F6] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#2554DB] cursor-pointer active:scale-95"
           >
-            <Plus className="h-4 w-4 stroke-[2.5]" />
+            <Plus className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
             <span>New task</span>
           </button>
         </div>
@@ -103,25 +79,48 @@ export function DashboardHeader({
 
       {/* Expandable Inline Search Bar */}
       {searchOpen && (
-        <div className="rounded-2xl border border-white/80 bg-white/90 p-2 shadow-[0_4px_16px_rgba(25,45,100,0.06)] backdrop-blur-md transition-all">
+        <div className="rounded-2xl border border-[#E4E7EC] bg-white p-2 shadow-xs">
           <div className="flex items-center gap-2 px-3">
-            <Search className="h-4 w-4 text-[#98A2B3] shrink-0" />
+            <Search className="h-4 w-4 text-[#667085] shrink-0" aria-hidden="true" />
             <input
-              type="text"
-              autoFocus
+              ref={searchInputRef}
+              type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Filter today's tasks by title or description..."
-              aria-label="Filter today's tasks"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  onSearchChange('');
+                  setSearchOpen(false);
+                  searchToggleRef.current?.focus();
+                }
+              }}
+              placeholder="Filter today and overdue tasks..."
+              aria-label="Filter today and overdue tasks"
               className="h-9 flex-1 bg-transparent text-sm text-[#1A1F2C] placeholder:text-[#98A2B3] focus:outline-none"
             />
-            {searchQuery && (
+            {searchQuery ? (
               <button
                 type="button"
-                onClick={() => onSearchChange('')}
-                className="text-xs font-semibold text-[#7E8B9B] hover:text-[#1A1F2C] cursor-pointer"
+                onClick={() => {
+                  onSearchChange('');
+                  searchInputRef.current?.focus();
+                }}
+                aria-label="Clear search"
+                className="rounded-lg px-2 py-1 text-xs font-semibold text-[#667085] hover:bg-[#F0F2F5] hover:text-[#1A1F2C] cursor-pointer"
               >
                 Clear
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchOpen(false);
+                  searchToggleRef.current?.focus();
+                }}
+                aria-label="Close search"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[#667085] hover:bg-[#F0F2F5] hover:text-[#1A1F2C] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             )}
           </div>

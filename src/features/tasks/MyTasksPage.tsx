@@ -1,53 +1,52 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  AlertCircle,
+  AlertTriangle,
   Archive,
-  Bell,
   Calendar,
   CheckCircle2,
   Clock,
-  Folder,
   Inbox,
-  ListTodo,
-  Play,
-  Pause,
+  Loader2,
   Plus,
+  RefreshCw,
   Search,
-  SlidersHorizontal,
   X,
-  ArrowRight,
-  Sparkles,
 } from 'lucide-react';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { formatDuration } from '../../lib/timeMath';
+import { calculateDailyTrackedSummary } from '../../services/reportService';
 import {
-  calculateSavedWorkSeconds,
-  formatDuration,
-  getLocalDateISO,
-  isTaskOverdue,
-} from '../../lib/timeMath';
+  formatDateHeaderInTimezone,
+  formatRelativeDateLabel,
+  selectDailyPlanningSnapshot,
+} from '../../services/dailyPlanning';
 import type { TaskPriority, TaskViewTab } from '../../types/models';
 import { TaskRow } from '../../components/tasks/TaskRow';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { Input, Select } from '../../components/ui/Field';
+import { Select } from '../../components/ui/Field';
 
 const VALID_TABS: TaskViewTab[] = ['today', 'upcoming', 'inbox', 'all', 'completed', 'archived'];
 
 export function MyTasksPage() {
   const {
+    profile,
     tasks,
+    calendarBlocks,
     projects,
     timeEntries,
     activeTimer,
-    activeTask,
     activeElapsedSeconds,
     nowMs,
+    isLoadingData,
+    dataError,
+    refreshData,
     openCreateTaskDrawer,
     openEditTaskDrawer,
     toggleTaskCompletion,
     startTaskTimer,
     pauseActiveTimer,
-    resumeActiveTimer,
-    stopAndSaveActiveTimer,
     scheduleTaskToDate,
     saveTask,
   } = useWorkspace();
@@ -61,9 +60,14 @@ export function MyTasksPage() {
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | TaskPriority>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [showSearchInput, setShowSearchInput] = useState(false);
   const [quickTitle, setQuickTitle] = useState('');
+  const [isSavingQuickAdd, setIsSavingQuickAdd] = useState(false);
+  const [quickError, setQuickError] = useState<string | null>(null);
+  const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
   const [todaySubFilter, setTodaySubFilter] = useState<'all' | 'todo' | 'in_progress' | 'completed'>('all');
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const timezone = profile.timezone || 'Asia/Kolkata';
 
   useEffect(() => {
     const paramTab = searchParams.get('tab') as TaskViewTab | null;
@@ -77,256 +81,238 @@ export function MyTasksPage() {
     setSearchParams({ tab });
   };
 
-  const todayIso = getLocalDateISO();
-  const tomorrowIso = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    return getLocalDateISO(d);
-  }, []);
-
-  const formattedDate = useMemo(() => {
-    return new Intl.DateTimeFormat('en-US', {
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-    }).format(new Date());
-  }, []);
-
-  const nonArchived = useMemo(() => tasks.filter((t) => !t.isArchived), [tasks]);
-
-  const counts = useMemo(
-    () => ({
-      today: nonArchived.filter(
-        (t) =>
-          t.status !== 'completed' &&
-          (t.scheduledDate === todayIso || isTaskOverdue(t, todayIso))
-      ).length,
-      upcoming: nonArchived.filter(
-        (t) =>
-          t.status !== 'completed' &&
-          t.scheduledDate !== null &&
-          t.scheduledDate > todayIso
-      ).length,
-      inbox: nonArchived.filter(
-        (t) => t.status !== 'completed' && t.scheduledDate === null
-      ).length,
-      all: nonArchived.filter((t) => t.status !== 'completed').length,
-      completed: nonArchived.filter((t) => t.status === 'completed').length,
-      archived: tasks.filter((t) => t.isArchived).length,
-    }),
-    [nonArchived, tasks, todayIso]
-  );
-
-  // Today specific lists and calculations
-  const todayAllTasks = useMemo(
+  const snapshot = useMemo(
     () =>
-      nonArchived.filter(
-        (t) => t.scheduledDate === todayIso || isTaskOverdue(t, todayIso)
-      ),
-    [nonArchived, todayIso]
+      selectDailyPlanningSnapshot({
+        tasks,
+        calendarBlocks,
+        timezone,
+      }),
+    [tasks, calendarBlocks, timezone]
   );
 
-  const todayCompletedCount = todayAllTasks.filter((t) => t.status === 'completed').length;
-  const todayTotalCount = todayAllTasks.length;
-  const todayRemainingCount = todayTotalCount - todayCompletedCount;
+  const todayIso = snapshot.todayIso;
+  const tomorrowIso = snapshot.tomorrowIso;
+  const formattedDate = useMemo(() => formatDateHeaderInTimezone(timezone), [timezone]);
 
-  const savedEntriesToday = useMemo(
+  const dailyTracked = useMemo(
     () =>
-      timeEntries.filter(
-        (e) => e.status === 'completed' && e.startedAt.startsWith(todayIso)
-      ),
-    [timeEntries, todayIso]
+      calculateDailyTrackedSummary({
+        timeEntries,
+        activeTimer,
+        activeElapsedSeconds,
+        dateIso: todayIso,
+        timezone,
+      }),
+    [timeEntries, activeTimer, activeElapsedSeconds, todayIso, timezone]
   );
 
-  const savedTodaySeconds = calculateSavedWorkSeconds(savedEntriesToday);
-  const liveTrackedTodaySeconds = savedTodaySeconds + activeElapsedSeconds;
-
-  // Filtered tasks for current active tab
-  const visibleTasks = useMemo(() => {
+  const matchesFilters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const baseTasks = activeTab === 'archived' ? tasks.filter((t) => t.isArchived) : nonArchived;
-
-    return baseTasks
-      .filter((t) => {
-        if (activeTab === 'archived') {
-          return true;
-        }
-        if (activeTab === 'today') {
-          const isTodayTask = t.scheduledDate === todayIso || isTaskOverdue(t, todayIso);
-          if (!isTodayTask) return false;
-          if (todaySubFilter === 'completed') return t.status === 'completed';
-          if (todaySubFilter === 'todo') return t.status === 'todo';
-          if (todaySubFilter === 'in_progress') return t.status === 'in_progress';
-          return true; // 'all'
-        }
-        if (activeTab === 'upcoming') {
-          return (
-            t.status !== 'completed' &&
-            t.scheduledDate !== null &&
-            t.scheduledDate > todayIso
-          );
-        }
-        if (activeTab === 'inbox') {
-          return t.status !== 'completed' && t.scheduledDate === null;
-        }
-        if (activeTab === 'completed') {
-          return t.status === 'completed';
-        }
-        // 'all' active tasks
-        return t.status !== 'completed';
-      })
-      .filter((t) => (projectFilter === 'all' ? true : t.projectId === projectFilter))
-      .filter((t) => (priorityFilter === 'all' ? true : t.priority === priorityFilter))
-      .filter((t) => {
-        if (!q) return true;
-        return (
+    return (t: (typeof tasks)[number]) => {
+      if (projectFilter !== 'all' && t.projectId !== projectFilter) return false;
+      if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
+      if (q) {
+        const hit =
           t.title.toLowerCase().includes(q) ||
-          (t.description?.toLowerCase().includes(q) ?? false)
-        );
-      })
-      .sort((a, b) => {
-        if (activeTab === 'upcoming') {
-          return (a.scheduledDate ?? '').localeCompare(b.scheduledDate ?? '');
-        }
-        const priorityRank: Record<TaskPriority, number> = {
-          high: 0,
-          medium: 1,
-          low: 2,
-        };
-        return priorityRank[a.priority] - priorityRank[b.priority];
-      });
-  }, [
-    activeTab,
-    nonArchived,
-    tasks,
-    todayIso,
-    todaySubFilter,
-    projectFilter,
-    priorityFilter,
-    searchQuery,
-  ]);
+          (t.description?.toLowerCase().includes(q) ?? false);
+        if (!hit) return false;
+      }
+      return true;
+    };
+  }, [projectFilter, priorityFilter, searchQuery]);
 
-  // Grouped for Upcoming view
-  const upcomingGrouped = useMemo(() => {
-    if (activeTab !== 'upcoming') return [];
-    const groups = new Map<string, typeof visibleTasks>();
-    for (const task of visibleTasks) {
-      const key = task.scheduledDate ?? 'Unscheduled';
-      const existing = groups.get(key) ?? [];
-      existing.push(task);
-      groups.set(key, existing);
+  const filteredTodayEntries = useMemo(() => {
+    return snapshot.todayEntries.filter((entry) => {
+      if (!matchesFilters(entry.task)) return false;
+      if (todaySubFilter === 'completed') return entry.task.status === 'completed';
+      if (todaySubFilter === 'todo') return entry.task.status === 'todo';
+      if (todaySubFilter === 'in_progress') return entry.task.status === 'in_progress';
+      return true;
+    });
+  }, [snapshot.todayEntries, matchesFilters, todaySubFilter]);
+
+  const filteredOverdueEntries = useMemo(
+    () => snapshot.overdueEntries.filter(matchesFilters),
+    [snapshot.overdueEntries, matchesFilters]
+  );
+
+  const filteredUpcomingGroups = useMemo(() => {
+    return snapshot.upcomingGroups
+      .map((group) => ({
+        ...group,
+        entries: group.entries.filter((e) => matchesFilters(e.task)),
+      }))
+      .filter((group) => group.entries.length > 0)
+      .map((group) => ({
+        ...group,
+        totalPlannedMinutes: group.entries.reduce(
+          (sum, e) => sum + (e.nextDateDurationMinutes || 0),
+          0
+        ),
+      }));
+  }, [snapshot.upcomingGroups, matchesFilters]);
+
+  const filteredUnscheduledTasks = useMemo(
+    () => snapshot.unscheduledTasks.filter(matchesFilters),
+    [snapshot.unscheduledTasks, matchesFilters]
+  );
+
+  const filteredFlatTasks = useMemo(() => {
+    const nonArchived = tasks.filter((t) => !t.isArchived);
+    if (activeTab === 'archived') {
+      return tasks.filter((t) => t.isArchived).filter(matchesFilters);
     }
-    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
-  }, [activeTab, visibleTasks]);
+    if (activeTab === 'completed') {
+      return nonArchived.filter((t) => t.status === 'completed').filter(matchesFilters);
+    }
+    if (activeTab === 'all') {
+      const priorityRank: Record<TaskPriority, number> = { high: 0, medium: 1, low: 2 };
+      return nonArchived
+        .filter((t) => t.status !== 'completed')
+        .filter(matchesFilters)
+        .sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]);
+    }
+    return [];
+  }, [activeTab, matchesFilters, tasks]);
 
-  // Grouped by priority for 'All Tasks' view
   const allTasksByPriority = useMemo(() => {
     if (activeTab !== 'all') return { high: [], medium: [], low: [] };
     return {
-      high: visibleTasks.filter((t) => t.priority === 'high'),
-      medium: visibleTasks.filter((t) => t.priority === 'medium'),
-      low: visibleTasks.filter((t) => t.priority === 'low'),
+      high: filteredFlatTasks.filter((t) => t.priority === 'high'),
+      medium: filteredFlatTasks.filter((t) => t.priority === 'medium'),
+      low: filteredFlatTasks.filter((t) => t.priority === 'low'),
     };
-  }, [activeTab, visibleTasks]);
+  }, [activeTab, filteredFlatTasks]);
 
-  const handleQuickAdd = (e: React.FormEvent) => {
+  const handleQuickAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const t = quickTitle.trim();
-    if (!t) return;
-    saveTask({
-      title: t,
-      description: '',
-      projectId: null,
-      priority: 'medium',
-      scheduledDate: activeTab === 'inbox' ? '' : todayIso,
-      scheduledStartTime: '',
-      plannedDurationMinutes: '',
-      reminderOffsetMinutes: '',
-      syncToGoogleCalendar: activeTab !== 'inbox',
-    });
-    setQuickTitle('');
+    const title = quickTitle.trim();
+    if (!title || isSavingQuickAdd) return;
+
+    const toUnscheduled = activeTab === 'inbox';
+    setIsSavingQuickAdd(true);
+    setQuickError(null);
+    setQuickFeedback(null);
+
+    try {
+      const created = await saveTask({
+        title,
+        description: '',
+        projectId: null,
+        priority: 'medium',
+        scheduledDate: toUnscheduled ? '' : todayIso,
+        scheduledStartTime: '',
+        plannedDurationMinutes: '',
+        reminderOffsetMinutes: '',
+        syncToGoogleCalendar: !toUnscheduled,
+      });
+
+      if (created) {
+        setQuickTitle('');
+        setQuickFeedback(toUnscheduled ? 'Added to Unscheduled' : 'Added to Today');
+        setTimeout(() => setQuickFeedback(null), 2500);
+      } else {
+        setQuickError('Could not save task. Your draft was kept — please try again.');
+      }
+    } finally {
+      setIsSavingQuickAdd(false);
+    }
+  };
+
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() || projectFilter !== 'all' || priorityFilter !== 'all'
+  );
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    setProjectFilter('all');
+    setPriorityFilter('all');
   };
 
   const tabs: { key: TaskViewTab; label: string; count: number }[] = [
-    { key: 'today', label: 'Today', count: counts.today },
-    { key: 'upcoming', label: 'Upcoming', count: counts.upcoming },
-    { key: 'inbox', label: 'Inbox', count: counts.inbox },
-    { key: 'all', label: 'All Tasks', count: counts.all },
-    { key: 'completed', label: 'Completed', count: counts.completed },
-    { key: 'archived', label: 'Archived', count: counts.archived },
+    { key: 'today', label: 'Today', count: snapshot.counts.todayTotal },
+    { key: 'upcoming', label: 'Upcoming', count: snapshot.counts.upcoming },
+    { key: 'inbox', label: 'Unscheduled', count: snapshot.counts.unscheduled },
+    { key: 'all', label: 'Open Tasks', count: snapshot.counts.open },
+    { key: 'completed', label: 'Completed', count: snapshot.counts.completedAll },
+    { key: 'archived', label: 'Archived', count: snapshot.counts.archived },
   ];
 
+  const { todayTotal, todayCompleted, todayRemaining } = snapshot.counts;
+
   return (
-    <div className="space-y-6 sm:space-y-7">
-      {/* 1. Page Header (Identical to Dashboard Header) */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="space-y-5 sm:space-y-6">
+      {/* 1. Page Header — desktop-only New Task (mobile uses AppShell global button) */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-[#1A1F2C] sm:text-4xl">
+          <h1 className="text-2xl font-bold tracking-tight text-[#1A1F2C] sm:text-3xl">
             {activeTab === 'today'
               ? 'Today'
               : activeTab === 'upcoming'
                 ? 'Upcoming'
                 : activeTab === 'inbox'
-                  ? 'Inbox'
+                  ? 'Unscheduled'
                   : activeTab === 'completed'
                     ? 'Completed'
                     : activeTab === 'archived'
                       ? 'Archived'
-                      : 'My Tasks'}
+                      : 'Open Tasks'}
           </h1>
-          <p className="mt-1 text-sm font-medium text-[#7E8B9B]">
+          <p className="mt-1 text-sm font-medium text-[#667085]">
             {activeTab === 'today'
-              ? `${formattedDate} · Focus on executing today's plan`
+              ? formattedDate
               : activeTab === 'upcoming'
-                ? 'Look ahead across future deadlines and scheduled commitments'
+                ? `${snapshot.counts.upcoming} scheduled commitment${snapshot.counts.upcoming === 1 ? '' : 's'} ahead`
                 : activeTab === 'inbox'
-                  ? `${counts.inbox} unscheduled ideas awaiting your decision`
+                  ? `${snapshot.counts.unscheduled} unscheduled task${snapshot.counts.unscheduled === 1 ? '' : 's'} awaiting scheduling`
                   : activeTab === 'completed'
-                    ? `${counts.completed} tasks accomplished`
+                    ? `${snapshot.counts.completedAll} completed task${snapshot.counts.completedAll === 1 ? '' : 's'}`
                     : activeTab === 'archived'
-                      ? `${counts.archived} archived tasks with preserved historical work sessions`
-                      : 'Overview of all active workspace tasks'}
+                      ? `${snapshot.counts.archived} archived task${snapshot.counts.archived === 1 ? '' : 's'} with preserved work history`
+                      : `${snapshot.counts.open} active task${snapshot.counts.open === 1 ? '' : 's'} across workspace`}
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            aria-label="Search tasks"
-            onClick={() => setShowSearchInput((v) => !v)}
-            className={`flex h-10 w-10 items-center justify-center rounded-full border transition-all cursor-pointer ${
-              showSearchInput
-                ? 'border-[#2F65F6] bg-[#EDF2FE] text-[#2F65F6] shadow-sm'
-                : 'border-[#E9ECF5] bg-white text-[#1A1F2C] shadow-sm hover:bg-[#F8FAFD]'
-            }`}
-          >
-            <Search className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            aria-label="Notifications"
-            className="relative flex h-10 w-10 items-center justify-center rounded-full border border-[#E9ECF5] bg-white text-[#1A1F2C] shadow-sm hover:bg-[#F8FAFD] transition-colors cursor-pointer"
-          >
-            <Bell className="h-4 w-4" />
-            <span className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-[#2F65F6] ring-2 ring-white" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              openCreateTaskDrawer(activeTab === 'inbox' ? null : todayIso)
-            }
-            className="flex items-center gap-2 rounded-full bg-[#2F65F6] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_4px_14px_rgba(47,101,246,0.35)] transition-all hover:bg-[#2554DB] hover:shadow-[0_6px_20px_rgba(47,101,246,0.45)] cursor-pointer active:scale-95"
-          >
-            <Plus className="h-4 w-4 stroke-[2.5]" />
-            <span>{activeTab === 'inbox' ? 'Add to Inbox' : 'New task'}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() =>
+            openCreateTaskDrawer(activeTab === 'inbox' ? null : todayIso)
+          }
+          className="hidden lg:inline-flex items-center gap-2 rounded-full bg-[#2F65F6] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#2554DB] cursor-pointer active:scale-95"
+        >
+          <Plus className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+          <span>{activeTab === 'inbox' ? 'Add Unscheduled' : 'New task'}</span>
+        </button>
       </div>
 
-      {/* 2. Sub-view Pill Switcher */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1" role="tablist">
+      {/* Retryable Data Error Banner */}
+      {dataError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-[#F5C2C7] bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B]"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#C2414B]" aria-hidden="true" />
+            <span>
+              {tasks.length > 0
+                ? 'Could not refresh tasks from server. Showing previously loaded tasks, which may be out of date.'
+                : dataError}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={refreshData}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#F5C2C7] bg-white px-2.5 py-1 text-xs font-semibold text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {/* 2. Tab Switcher */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Task views">
         {tabs.map((tab) => {
           const isSelected = activeTab === tab.key;
           return (
@@ -336,10 +322,10 @@ export function MyTasksPage() {
               role="tab"
               aria-selected={isSelected}
               onClick={() => selectTab(tab.key)}
-              className={`inline-flex items-center gap-2.5 whitespace-nowrap rounded-full px-5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
                 isSelected
-                  ? 'bg-[#2F65F6] text-white shadow-[0_4px_14px_rgba(47,101,246,0.3)]'
-                  : 'bg-white/80 text-[#7E8B9B] border border-[#E9ECF5] hover:bg-white hover:text-[#1A1F2C]'
+                  ? 'bg-[#2F65F6] text-white shadow-xs'
+                  : 'bg-white text-[#667085] border border-[#E4E7EC] hover:text-[#1A1F2C]'
               }`}
             >
               <span>{tab.label}</span>
@@ -357,29 +343,37 @@ export function MyTasksPage() {
         })}
       </div>
 
-      {/* 3. Collapsible / Floating Filter Bar */}
-      <div className="flex flex-col gap-3 rounded-[24px] border border-white/80 bg-white/80 p-3.5 shadow-[0_8px_25px_rgba(25,45,100,0.03)] backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-1 items-center gap-2.5">
-          <div className="relative flex-1 max-w-md">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#98A2B3]" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search tasks..."
-              aria-label="Search tasks"
-              className="h-9.5 w-full rounded-xl border border-[#E9ECF5] bg-[#F8FAFD] pl-9 pr-8 text-xs font-medium text-[#1A1F2C] placeholder:text-[#9AA6B8] focus:bg-white focus:border-[#2F65F6] focus:outline-none focus:ring-4 focus:ring-[#2F65F6]/10"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#98A2B3] hover:text-[#1A1F2C]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+      {/* 3. Single Discoverable Search & Filter Bar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-[#E4E7EC] bg-white p-3.5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative flex-1 max-w-md">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#667085]" aria-hidden="true" />
+          <input
+            ref={searchInputRef}
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && searchQuery) {
+                setSearchQuery('');
+              }
+            }}
+            placeholder="Search tasks by title or notes..."
+            aria-label="Search tasks"
+            className="h-9.5 w-full rounded-xl border border-[#E4E7EC] bg-[#F8FAFD] pl-9 pr-8 text-xs font-medium text-[#1A1F2C] placeholder:text-[#98A2B3] focus:bg-white focus:border-[#2F65F6] focus:outline-none focus:ring-2 focus:ring-[#2F65F6]/15"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                searchInputRef.current?.focus();
+              }}
+              aria-label="Clear search query"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#667085] hover:text-[#1A1F2C] cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -387,7 +381,7 @@ export function MyTasksPage() {
             aria-label="Filter by project"
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
-            className="h-9.5 rounded-xl border-[#E9ECF5] bg-[#F8FAFD] text-xs font-semibold w-auto min-w-[130px]"
+            className="h-9.5 rounded-xl border-[#E4E7EC] bg-[#F8FAFD] text-xs font-semibold w-auto min-w-[130px]"
           >
             <option value="all">All Projects</option>
             {projects
@@ -403,35 +397,48 @@ export function MyTasksPage() {
             aria-label="Filter by priority"
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value as 'all' | TaskPriority)}
-            className="h-9.5 rounded-xl border-[#E9ECF5] bg-[#F8FAFD] text-xs font-semibold w-auto min-w-[125px]"
+            className="h-9.5 rounded-xl border-[#E4E7EC] bg-[#F8FAFD] text-xs font-semibold w-auto min-w-[125px]"
           >
             <option value="all">All Priorities</option>
             <option value="high">High Priority</option>
             <option value="medium">Medium Priority</option>
             <option value="low">Low Priority</option>
           </Select>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="h-9.5 rounded-xl border border-[#E4E7EC] bg-white px-3 text-xs font-semibold text-[#2F65F6] hover:bg-[#EDF2FE] cursor-pointer"
+            >
+              Reset filters
+            </button>
+          )}
         </div>
       </div>
 
-      {/* 4. Tab Specific Layout Presentation */}
+      {/* Initial Loading State */}
+      {isLoadingData && tasks.length === 0 ? (
+        <div className="rounded-2xl border border-[#E4E7EC] bg-white p-12 text-center shadow-xs" role="status">
+          <Loader2 className="mx-auto h-7 w-7 animate-spin text-[#2F65F6]" aria-hidden="true" />
+          <p className="mt-3 text-sm font-semibold text-[#1A1F2C]">Loading tasks...</p>
+        </div>
+      ) : null}
 
       {/* ======================= TAB: TODAY ======================= */}
-      {activeTab === 'today' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-          {/* Main Column (~65%) */}
-          <div className="space-y-6 lg:col-span-8">
-            {/* Today's Tasks Glass Card */}
-            <section className="rounded-[28px] border border-white/80 bg-white/85 p-6 shadow-[0_12px_32px_rgba(25,45,100,0.04)] backdrop-blur-xl">
-              {/* Header with Sub-filters */}
+      {activeTab === 'today' && !(isLoadingData && tasks.length === 0) && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+          <div className="space-y-5 lg:col-span-8">
+            <section className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#F0F3F9] pb-4">
                 <div className="flex items-center gap-2.5">
-                  <h2 className="text-lg font-bold text-[#1A1F2C]">Today&apos;s Focus</h2>
+                  <h2 className="text-lg font-bold text-[#1A1F2C]">Today</h2>
                   <span className="rounded-full bg-[#EDF2FE] px-2.5 py-0.5 text-xs font-bold text-[#2F65F6] tabular-nums-strict">
-                    {todayAllTasks.length} tasks
+                    {todayTotal} {todayTotal === 1 ? 'task' : 'tasks'}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1 rounded-full border border-[#E9ECF5] bg-[#F8FAFD] p-1">
+                <div className="flex flex-wrap items-center gap-1 rounded-full border border-[#E4E7EC] bg-[#F8FAFD] p-1">
                   {(['all', 'todo', 'in_progress', 'completed'] as const).map((mode) => (
                     <button
                       key={mode}
@@ -440,7 +447,7 @@ export function MyTasksPage() {
                       className={`rounded-full px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
                         todaySubFilter === mode
                           ? 'bg-white text-[#2F65F6] shadow-xs'
-                          : 'text-[#7E8B9B] hover:text-[#1A1F2C]'
+                          : 'text-[#667085] hover:text-[#1A1F2C]'
                       }`}
                     >
                       {mode === 'all'
@@ -457,51 +464,71 @@ export function MyTasksPage() {
 
               {/* Inline Quick Capture Bar */}
               <form onSubmit={handleQuickAdd} className="mt-4 mb-4">
-                <div className="flex items-center gap-2 rounded-2xl border border-dashed border-[#CBD5E1] bg-[#F8FAFD]/80 px-3.5 py-2 transition-all focus-within:border-[#2F65F6] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#2F65F6]/10">
-                  <Plus className="h-4 w-4 text-[#2F65F6] shrink-0" />
+                <div className="flex items-center gap-2 rounded-xl border border-[#E4E7EC] bg-[#F8FAFD] px-3 py-1.5 transition-all focus-within:border-[#2F65F6] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#2F65F6]/15">
+                  <Plus className="h-4 w-4 text-[#2F65F6] shrink-0" aria-hidden="true" />
                   <input
                     type="text"
                     value={quickTitle}
-                    onChange={(e) => setQuickTitle(e.target.value)}
-                    placeholder="Quick capture task for today... (Press Enter)"
-                    className="flex-1 bg-transparent text-xs font-medium text-[#1A1F2C] placeholder:text-[#9AA6B8] focus:outline-none"
+                    onChange={(e) => {
+                      setQuickTitle(e.target.value);
+                      if (quickError) setQuickError(null);
+                    }}
+                    disabled={isSavingQuickAdd}
+                    placeholder="Quick-add task to Today..."
+                    aria-label="Quick add task for today"
+                    className="flex-1 bg-transparent text-xs font-medium text-[#1A1F2C] placeholder:text-[#98A2B3] focus:outline-none disabled:opacity-60"
                   />
                   <button
                     type="submit"
-                    disabled={!quickTitle.trim()}
-                    className="rounded-full bg-[#2F65F6] px-3 py-1 text-xs font-semibold text-white disabled:opacity-30 disabled:cursor-not-allowed hover:bg-[#2554DB] transition-all cursor-pointer"
+                    disabled={!quickTitle.trim() || isSavingQuickAdd}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#2F65F6] px-3 py-1 text-xs font-semibold text-white disabled:opacity-35 disabled:cursor-not-allowed hover:bg-[#2554DB] transition-all cursor-pointer"
                   >
-                    Add
+                    {isSavingQuickAdd && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                    <span>{isSavingQuickAdd ? 'Adding...' : 'Add'}</span>
                   </button>
                 </div>
+                {quickError && (
+                  <p role="alert" className="mt-1.5 text-xs font-medium text-[#C2414B]">
+                    {quickError}
+                  </p>
+                )}
+                {quickFeedback && !quickError && (
+                  <p role="status" className="mt-1.5 text-xs font-medium text-[#16845B]">
+                    {quickFeedback}
+                  </p>
+                )}
               </form>
 
-              {/* Task Rows */}
-              {visibleTasks.length === 0 ? (
+              {filteredTodayEntries.length === 0 ? (
                 <EmptyState
-                  icon={<CheckCircle2 className="h-6 w-6 text-[#10B981]" />}
-                  title="No tasks match your selection"
-                  description="All scheduled tasks for today in this filter are completed or none exist."
-                  action={
-                    <button
-                      type="button"
-                      onClick={() => openCreateTaskDrawer(todayIso)}
-                      className="rounded-full bg-[#2F65F6] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#2554DB]"
-                    >
-                      Add Today&apos;s Task
-                    </button>
+                  icon={<CheckCircle2 className="h-6 w-6 text-[#16845B]" aria-hidden="true" />}
+                  title={
+                    todayTotal === 0
+                      ? 'No tasks scheduled for today'
+                      : 'No matching tasks'
+                  }
+                  description={
+                    todayTotal === 0
+                      ? 'Use the quick-add field above to plan work for today.'
+                      : 'Try resetting your filters or selecting another status.'
                   }
                 />
               ) : (
                 <div className="space-y-3">
-                  {visibleTasks.map((task) => (
+                  {filteredTodayEntries.map((entry) => (
                     <TaskRow
-                      key={task.id}
-                      task={task}
-                      project={projects.find((p) => p.id === task.projectId)}
+                      key={entry.task.id}
+                      task={entry.task}
+                      project={projects.find((p) => p.id === entry.task.projectId)}
                       timeEntries={timeEntries}
                       activeTimer={activeTimer}
                       nowMs={nowMs}
+                      contextBlocks={entry.todayBlocks}
+                      contextDurationMinutes={entry.todayDurationMinutes}
+                      hasNoTimeSet={entry.hasNoTimeSet}
+                      hasMissedEarlierBlock={entry.hasMissedEarlierBlock}
+                      workspaceTodayIso={todayIso}
+                      timeFormat={profile.timeFormat}
                       onToggleComplete={toggleTaskCompletion}
                       onStartTimer={startTaskTimer}
                       onPauseTimer={pauseActiveTimer}
@@ -511,15 +538,43 @@ export function MyTasksPage() {
                 </div>
               )}
             </section>
+
+            {/* Distinct Overdue Section */}
+            {filteredOverdueEntries.length > 0 && (
+              <section className="rounded-2xl border border-[#F5C2C7]/70 bg-white p-5 sm:p-6 shadow-xs">
+                <div className="flex items-center gap-2 border-b border-[#F0F3F9] pb-3.5">
+                  <AlertTriangle className="h-4 w-4 text-[#C2414B]" aria-hidden="true" />
+                  <h2 className="text-sm font-bold text-[#C2414B]">
+                    Overdue ({filteredOverdueEntries.length})
+                  </h2>
+                </div>
+                <div className="mt-3.5 space-y-3">
+                  {filteredOverdueEntries.map((task) => (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      project={projects.find((p) => p.id === task.projectId)}
+                      timeEntries={timeEntries}
+                      activeTimer={activeTimer}
+                      nowMs={nowMs}
+                      workspaceTodayIso={todayIso}
+                      timeFormat={profile.timeFormat}
+                      onToggleComplete={toggleTaskCompletion}
+                      onStartTimer={startTaskTimer}
+                      onPauseTimer={pauseActiveTimer}
+                      onEditTask={openEditTaskDrawer}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
 
-          {/* Side Column (~35%): Daily Overview & Priority Breakdown */}
-          <div className="space-y-6 lg:col-span-4">
-            {/* Daily Overview Ring Card */}
-            <div className="rounded-[28px] border border-white/80 bg-white/85 p-6 shadow-[0_12px_32px_rgba(25,45,100,0.04)] backdrop-blur-xl">
+          {/* Side Column: Compact Today Progress Summary */}
+          <div className="space-y-5 lg:col-span-4">
+            <div className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
               <h3 className="text-base font-bold text-[#1A1F2C]">Daily Overview</h3>
-              <div className="mt-5 flex items-center justify-between gap-4">
-                {/* Ring Indicator */}
+              <div className="mt-4 flex items-center justify-between gap-4">
                 <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
                   <svg className="h-full w-full -rotate-90" viewBox="0 0 36 36">
                     <circle
@@ -539,85 +594,73 @@ export function MyTasksPage() {
                       strokeWidth="3.5"
                       strokeDasharray="94.25"
                       strokeDashoffset={
-                        todayTotalCount === 0
+                        todayTotal === 0
                           ? 94.25
-                          : 94.25 - (todayCompletedCount / todayTotalCount) * 94.25
+                          : 94.25 - (todayCompleted / todayTotal) * 94.25
                       }
                       strokeLinecap="round"
                     />
                   </svg>
                   <div className="absolute flex flex-col items-center">
                     <span className="text-base font-bold text-[#1A1F2C] tabular-nums-strict">
-                      {todayCompletedCount}/{todayTotalCount}
+                      {todayCompleted}/{todayTotal}
                     </span>
-                    <span className="text-[10px] font-semibold text-[#7E8B9B]">Tasks</span>
+                    <span className="text-[10px] font-semibold text-[#667085]">Tasks</span>
                   </div>
                 </div>
 
-                {/* Stats */}
                 <div className="flex-1 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[#7E8B9B]">
-                      <Clock className="h-3.5 w-3.5 text-[#2F65F6]" />
+                    <span className="flex items-center gap-1.5 text-[#667085]">
+                      <Clock className="h-3.5 w-3.5 text-[#2F65F6]" aria-hidden="true" />
                       Tracked time
                     </span>
-                    <span className="font-bold text-[#1A1F2C] tabular-nums-strict">
-                      {formatDuration(liveTrackedTodaySeconds)}
+                    <span className="flex items-center gap-1 font-bold text-[#1A1F2C] tabular-nums-strict">
+                      <span>{formatDuration(dailyTracked.totalSeconds)}</span>
+                      {dailyTracked.isLiveActive && (
+                        <span className="text-[10px] font-semibold text-[#16845B]">live</span>
+                      )}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[#7E8B9B]">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[#10B981]" />
+                    <span className="flex items-center gap-1.5 text-[#667085]">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[#16845B]" aria-hidden="true" />
                       Completed
                     </span>
                     <span className="font-bold text-[#1A1F2C] tabular-nums-strict">
-                      {todayCompletedCount}
+                      {todayCompleted}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[#7E8B9B]">
+                    <span className="flex items-center gap-1.5 text-[#667085]">
                       <span className="h-2 w-2 rounded-full border border-[#98A2B3]" />
                       Remaining
                     </span>
                     <span className="font-bold text-[#1A1F2C] tabular-nums-strict">
-                      {todayRemainingCount}
+                      {todayRemaining}
                     </span>
                   </div>
                 </div>
               </div>
-            </div>
-
-            {/* Today's Focus Note Card */}
-            <div className="rounded-[28px] border border-white/80 bg-gradient-to-br from-[#EDF2FE]/70 to-[#F4F7FD]/80 p-5 shadow-[0_8px_25px_rgba(25,45,100,0.02)] backdrop-blur-md">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-[#2F65F6]" />
-                <h4 className="text-xs font-bold uppercase tracking-wider text-[#2F65F6]">
-                  Deep Focus Tip
-                </h4>
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-[#6E7687]">
-                Start the live timer for your highest priority task first. Continuous focus without
-                multitasking leads to measurable time savings.
-              </p>
             </div>
           </div>
         </div>
       )}
 
       {/* ======================= TAB: UPCOMING ======================= */}
-      {activeTab === 'upcoming' && (
-        <div className="space-y-6">
-          {upcomingGrouped.length === 0 ? (
-            <div className="rounded-[28px] border border-white/80 bg-white/85 p-8 shadow-[0_12px_32px_rgba(25,45,100,0.04)] backdrop-blur-xl">
+      {activeTab === 'upcoming' && !(isLoadingData && tasks.length === 0) && (
+        <div className="space-y-5">
+          {filteredUpcomingGroups.length === 0 ? (
+            <div className="rounded-2xl border border-[#E4E7EC] bg-white p-8 shadow-xs">
               <EmptyState
-                icon={<Calendar className="h-6 w-6 text-[#2F65F6]" />}
+                icon={<Calendar className="h-6 w-6 text-[#2F65F6]" aria-hidden="true" />}
                 title="No upcoming scheduled tasks"
-                description="Assign scheduled dates to tasks to organize future work sprints."
+                description="Schedule tasks for future dates to plan upcoming work."
                 action={
                   <button
                     type="button"
                     onClick={() => openCreateTaskDrawer(tomorrowIso)}
-                    className="rounded-full bg-[#2F65F6] px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#2554DB]"
+                    className="rounded-full bg-[#2F65F6] px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#2554DB] cursor-pointer"
                   >
                     Schedule a Future Task
                   </button>
@@ -625,38 +668,211 @@ export function MyTasksPage() {
               />
             </div>
           ) : (
-            upcomingGrouped.map(([dateKey, groupTasks]) => {
-              const isTomorrow = dateKey === tomorrowIso;
-              const totalPlannedMins = groupTasks.reduce(
-                (sum, t) => sum + (t.plannedDurationMinutes || 0),
-                0
-              );
+            filteredUpcomingGroups.map((group) => (
+              <section
+                key={group.dateIso}
+                className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-[#F0F3F9] pb-3.5">
+                  <div className="flex items-center gap-3">
+                    <span className="rounded-full bg-[#EDF2FE] px-3.5 py-1 text-xs font-bold text-[#2F65F6] tabular-nums-strict">
+                      {formatRelativeDateLabel(group.dateIso, todayIso, profile.dateFormat)}
+                    </span>
+                    <span className="text-xs font-semibold text-[#667085]">
+                      {group.entries.length} task{group.entries.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+
+                  {group.totalPlannedMinutes > 0 && (
+                    <span className="text-xs font-semibold text-[#667085] tabular-nums-strict">
+                      Planned:{' '}
+                      <strong className="text-[#1A1F2C]">
+                        {formatDuration(group.totalPlannedMinutes * 60)}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  {group.entries.map((entry) => (
+                    <TaskRow
+                      key={entry.task.id}
+                      task={entry.task}
+                      project={projects.find((p) => p.id === entry.task.projectId)}
+                      timeEntries={timeEntries}
+                      activeTimer={activeTimer}
+                      nowMs={nowMs}
+                      contextBlocks={entry.nextDateBlocks}
+                      contextDurationMinutes={entry.nextDateDurationMinutes}
+                      hasNoTimeSet={entry.hasNoTimeSet}
+                      workspaceTodayIso={todayIso}
+                      timeFormat={profile.timeFormat}
+                      onToggleComplete={toggleTaskCompletion}
+                      onStartTimer={startTaskTimer}
+                      onPauseTimer={pauseActiveTimer}
+                      onEditTask={openEditTaskDrawer}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* ======================= TAB: UNSCHEDULED (tab=inbox) ======================= */}
+      {activeTab === 'inbox' && !(isLoadingData && tasks.length === 0) && (
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EDF2FE] text-[#2F65F6]">
+                  <Inbox className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-lg font-bold text-[#1A1F2C]">Unscheduled</h2>
+                    <span className="rounded-full bg-[#EDF2FE] px-2.5 py-0.5 text-xs font-bold text-[#2F65F6] tabular-nums-strict">
+                      {snapshot.counts.unscheduled}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#667085] max-w-xl leading-relaxed">
+                    Capture unscheduled tasks here, then move them to Today or a future date when ready.
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleQuickAdd} className="w-full sm:w-auto">
+                <div className="flex items-center gap-2 rounded-xl border border-[#E4E7EC] bg-[#F8FAFD] p-1.5 focus-within:bg-white focus-within:border-[#2F65F6] focus-within:ring-2 focus-within:ring-[#2F65F6]/15">
+                  <input
+                    type="text"
+                    value={quickTitle}
+                    onChange={(e) => {
+                      setQuickTitle(e.target.value);
+                      if (quickError) setQuickError(null);
+                    }}
+                    disabled={isSavingQuickAdd}
+                    placeholder="Capture unscheduled task..."
+                    aria-label="Capture unscheduled task"
+                    className="w-full sm:w-56 bg-transparent px-2.5 text-xs font-medium text-[#1A1F2C] placeholder:text-[#98A2B3] focus:outline-none disabled:opacity-60"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!quickTitle.trim() || isSavingQuickAdd}
+                    className="rounded-lg bg-[#2F65F6] px-3 py-1 text-xs font-semibold text-white disabled:opacity-35 hover:bg-[#2554DB] transition-all cursor-pointer"
+                  >
+                    {isSavingQuickAdd ? 'Adding...' : 'Add'}
+                  </button>
+                </div>
+                {quickError && (
+                  <p role="alert" className="mt-1.5 text-xs font-medium text-[#C2414B]">
+                    {quickError}
+                  </p>
+                )}
+                {quickFeedback && !quickError && (
+                  <p role="status" className="mt-1.5 text-xs font-medium text-[#16845B]">
+                    {quickFeedback}
+                  </p>
+                )}
+              </form>
+            </div>
+          </div>
+
+          {filteredUnscheduledTasks.length === 0 ? (
+            <div className="rounded-2xl border border-[#E4E7EC] bg-white p-8 shadow-xs">
+              <EmptyState
+                icon={<Inbox className="h-6 w-6 text-[#2F65F6]" aria-hidden="true" />}
+                title="No unscheduled tasks"
+                description="All captured tasks have been scheduled or completed."
+              />
+            </div>
+          ) : (
+            <div className="space-y-3.5">
+              {filteredUnscheduledTasks.map((task) => (
+                <div
+                  key={task.id}
+                  className="rounded-2xl border border-[#E4E7EC] bg-white p-4 shadow-xs"
+                >
+                  <TaskRow
+                    task={task}
+                    project={projects.find((p) => p.id === task.projectId)}
+                    timeEntries={timeEntries}
+                    activeTimer={activeTimer}
+                    nowMs={nowMs}
+                    workspaceTodayIso={todayIso}
+                    timeFormat={profile.timeFormat}
+                    onToggleComplete={toggleTaskCompletion}
+                    onStartTimer={startTaskTimer}
+                    onPauseTimer={pauseActiveTimer}
+                    onEditTask={openEditTaskDrawer}
+                  />
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#F0F3F9] pt-2.5 text-xs">
+                    <span className="font-semibold text-[#667085]">Schedule task:</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => scheduleTaskToDate(task.id, todayIso)}
+                        className="rounded-full bg-[#EDF2FE] px-3.5 py-1 text-xs font-bold text-[#2F65F6] hover:bg-[#DDE7FD] transition-colors cursor-pointer"
+                      >
+                        Move to Today
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => scheduleTaskToDate(task.id, tomorrowIso)}
+                        className="rounded-full bg-white border border-[#E4E7EC] px-3.5 py-1 text-xs font-semibold text-[#1A1F2C] hover:bg-[#F8FAFD] transition-colors cursor-pointer"
+                      >
+                        Move to Tomorrow
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ======================= TAB: OPEN TASKS (tab=all) ======================= */}
+      {activeTab === 'all' && !(isLoadingData && tasks.length === 0) && (
+        <div className="space-y-5">
+          {filteredFlatTasks.length === 0 ? (
+            <div className="rounded-2xl border border-[#E4E7EC] bg-white p-8 shadow-xs">
+              <EmptyState
+                icon={<CheckCircle2 className="h-6 w-6 text-[#16845B]" aria-hidden="true" />}
+                title="No open tasks"
+                description={
+                  hasActiveFilters
+                    ? 'No open tasks match your active search or filters.'
+                    : 'All tasks are currently completed or archived.'
+                }
+              />
+            </div>
+          ) : (
+            (['high', 'medium', 'low'] as const).map((pri) => {
+              const list = allTasksByPriority[pri];
+              if (list.length === 0) return null;
 
               return (
                 <section
-                  key={dateKey}
-                  className="rounded-[28px] border border-white/80 bg-white/85 p-6 shadow-[0_12px_32px_rgba(25,45,100,0.04)] backdrop-blur-xl space-y-4"
+                  key={pri}
+                  className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs space-y-3.5"
                 >
-                  <div className="flex items-center justify-between border-b border-[#F0F3F9] pb-3.5">
-                    <div className="flex items-center gap-3">
-                      <span className="rounded-full bg-[#EDF2FE] px-3.5 py-1 text-xs font-bold text-[#2F65F6] tabular-nums-strict">
-                        {isTomorrow ? 'Tomorrow' : dateKey}
-                      </span>
-                      <span className="text-xs font-semibold text-[#7E8B9B]">
-                        {groupTasks.length} task{groupTasks.length === 1 ? '' : 's'}
-                      </span>
-                    </div>
-
-                    {totalPlannedMins > 0 && (
-                      <span className="text-xs font-semibold text-[#7E8B9B] tabular-nums-strict">
-                        Planned:{' '}
-                        <strong className="text-[#1A1F2C]">{formatDuration(totalPlannedMins * 60)}</strong>
-                      </span>
-                    )}
+                  <div className="flex items-center justify-between border-b border-[#F0F3F9] pb-3">
+                    <h2 className="text-sm font-bold uppercase tracking-wider text-[#1A1F2C]">
+                      {pri === 'high'
+                        ? 'High Priority'
+                        : pri === 'medium'
+                          ? 'Medium Priority'
+                          : 'Low Priority'}
+                    </h2>
+                    <span className="rounded-full bg-[#EDF2FE] px-2.5 py-0.5 text-xs font-bold text-[#2F65F6] tabular-nums-strict">
+                      {list.length}
+                    </span>
                   </div>
 
                   <div className="space-y-3">
-                    {groupTasks.map((task) => (
+                    {list.map((task) => (
                       <TaskRow
                         key={task.id}
                         task={task}
@@ -664,6 +880,8 @@ export function MyTasksPage() {
                         timeEntries={timeEntries}
                         activeTimer={activeTimer}
                         nowMs={nowMs}
+                        workspaceTodayIso={todayIso}
+                        timeFormat={profile.timeFormat}
                         onToggleComplete={toggleTaskCompletion}
                         onStartTimer={startTaskTimer}
                         onPauseTimer={pauseActiveTimer}
@@ -678,175 +896,18 @@ export function MyTasksPage() {
         </div>
       )}
 
-      {/* ======================= TAB: INBOX ======================= */}
-      {activeTab === 'inbox' && (
-        <div className="space-y-6">
-          {/* Inbox Triage Hero Card */}
-          <div className="rounded-[28px] border border-white/80 bg-white/85 p-6 sm:p-7 shadow-[0_12px_32px_rgba(25,45,100,0.04)] backdrop-blur-xl">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div className="flex items-start gap-4">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#EDF2FE] text-[#2F65F6] shadow-sm">
-                  <Inbox className="h-6 w-6" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <h2 className="text-xl font-bold text-[#1A1F2C]">Unscheduled Inbox</h2>
-                    <span className="rounded-full bg-[#EDF2FE] px-3 py-0.5 text-xs font-bold text-[#2F65F6] tabular-nums-strict">
-                      {counts.inbox}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-[#7E8B9B] max-w-xl leading-relaxed">
-                    Capture raw thoughts and ideas here. When ready, triage each task by moving it to
-                    Today or scheduling it for a future date.
-                  </p>
-                </div>
-              </div>
-
-              {/* Inline Quick Capture into Inbox */}
-              <form onSubmit={handleQuickAdd} className="w-full sm:w-auto">
-                <div className="flex items-center gap-2 rounded-full border border-[#E9ECF5] bg-[#F8FAFD] p-1.5 focus-within:bg-white focus-within:border-[#2F65F6] focus-within:ring-4 focus-within:ring-[#2F65F6]/10">
-                  <input
-                    type="text"
-                    value={quickTitle}
-                    onChange={(e) => setQuickTitle(e.target.value)}
-                    placeholder="Capture into inbox..."
-                    className="w-full sm:w-56 bg-transparent px-3 text-xs font-medium text-[#1A1F2C] placeholder:text-[#9AA6B8] focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!quickTitle.trim()}
-                    className="rounded-full bg-[#2F65F6] px-3.5 py-1 text-xs font-semibold text-white disabled:opacity-30 hover:bg-[#2554DB] transition-all cursor-pointer"
-                  >
-                    Add
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-
-          {/* Inbox Task Listing with Quick Scheduling Actions */}
-          {visibleTasks.length === 0 ? (
-            <div className="rounded-[28px] border border-white/80 bg-white/85 p-8 shadow-[0_12px_32px_rgba(25,45,100,0.04)] backdrop-blur-xl">
-              <EmptyState
-                icon={<Inbox className="h-6 w-6 text-[#2F65F6]" />}
-                title="Your Inbox is completely clear"
-                description="All captured thoughts and tasks have been scheduled or completed."
-                action={
-                  <button
-                    type="button"
-                    onClick={() => openCreateTaskDrawer(null)}
-                    className="rounded-full bg-[#2F65F6] px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#2554DB]"
-                  >
-                    Capture an Idea
-                  </button>
-                }
-              />
-            </div>
-          ) : (
-            <div className="space-y-3.5">
-              {visibleTasks.map((task) => (
-                <div
-                  key={task.id}
-                  className="rounded-[24px] border border-white/80 bg-white/90 p-4 shadow-[0_8px_25px_rgba(25,45,100,0.03)] backdrop-blur-md transition-all hover:shadow-[0_12px_30px_rgba(25,45,100,0.06)]"
-                >
-                  <TaskRow
-                    task={task}
-                    project={projects.find((p) => p.id === task.projectId)}
-                    timeEntries={timeEntries}
-                    activeTimer={activeTimer}
-                    nowMs={nowMs}
-                    onToggleComplete={toggleTaskCompletion}
-                    onStartTimer={startTaskTimer}
-                    onPauseTimer={pauseActiveTimer}
-                    onEditTask={openEditTaskDrawer}
-                  />
-
-                  {/* Quick Triage Buttons */}
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#F0F3F9] pt-2.5 text-xs">
-                    <span className="font-semibold text-[#7E8B9B]">Triage task:</span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => scheduleTaskToDate(task.id, todayIso)}
-                        className="rounded-full bg-[#EDF2FE] px-3.5 py-1 text-xs font-bold text-[#2F65F6] hover:bg-[#DDE7FD] transition-colors cursor-pointer"
-                      >
-                        Move to Today
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => scheduleTaskToDate(task.id, tomorrowIso)}
-                        className="rounded-full bg-white border border-[#E9ECF5] px-3.5 py-1 text-xs font-semibold text-[#1A1F2C] hover:bg-[#F8FAFD] transition-colors cursor-pointer"
-                      >
-                        Move to Tomorrow
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ======================= TAB: ALL TASKS ======================= */}
-      {activeTab === 'all' && (
-        <div className="space-y-6">
-          {(['high', 'medium', 'low'] as const).map((pri) => {
-            const list = allTasksByPriority[pri];
-            if (list.length === 0) return null;
-
-            return (
-              <section
-                key={pri}
-                className="rounded-[28px] border border-white/80 bg-white/85 p-6 shadow-[0_12px_32px_rgba(25,45,100,0.04)] backdrop-blur-xl space-y-3.5"
-              >
-                <div className="flex items-center justify-between border-b border-[#F0F3F9] pb-3">
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-[#1A1F2C]">
-                    {pri === 'high'
-                      ? 'High Priority'
-                      : pri === 'medium'
-                        ? 'Medium Priority'
-                        : 'Low Priority'}
-                  </h2>
-                  <span className="rounded-full bg-[#EDF2FE] px-2.5 py-0.5 text-xs font-bold text-[#2F65F6] tabular-nums-strict">
-                    {list.length}
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  {list.map((task) => (
-                    <TaskRow
-                      key={task.id}
-                      task={task}
-                      project={projects.find((p) => p.id === task.projectId)}
-                      timeEntries={timeEntries}
-                      activeTimer={activeTimer}
-                      nowMs={nowMs}
-                      onToggleComplete={toggleTaskCompletion}
-                      onStartTimer={startTaskTimer}
-                      onPauseTimer={pauseActiveTimer}
-                      onEditTask={openEditTaskDrawer}
-                    />
-                  ))}
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      )}
-
       {/* ======================= TAB: COMPLETED ======================= */}
-      {activeTab === 'completed' && (
-        <div className="rounded-[28px] border border-white/80 bg-white/85 p-6 shadow-[0_12px_32px_rgba(25,45,100,0.04)] backdrop-blur-xl">
-          {visibleTasks.length === 0 ? (
+      {activeTab === 'completed' && !(isLoadingData && tasks.length === 0) && (
+        <div className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
+          {filteredFlatTasks.length === 0 ? (
             <EmptyState
-              icon={<CheckCircle2 className="h-6 w-6 text-[#10B981]" />}
+              icon={<CheckCircle2 className="h-6 w-6 text-[#16845B]" aria-hidden="true" />}
               title="No completed tasks found"
               description="Completed tasks will appear here for historical review."
             />
           ) : (
             <div className="space-y-3">
-              {visibleTasks.map((task) => (
+              {filteredFlatTasks.map((task) => (
                 <TaskRow
                   key={task.id}
                   task={task}
@@ -854,6 +915,8 @@ export function MyTasksPage() {
                   timeEntries={timeEntries}
                   activeTimer={activeTimer}
                   nowMs={nowMs}
+                  workspaceTodayIso={todayIso}
+                  timeFormat={profile.timeFormat}
                   onToggleComplete={toggleTaskCompletion}
                   onStartTimer={startTaskTimer}
                   onPauseTimer={pauseActiveTimer}
@@ -866,17 +929,17 @@ export function MyTasksPage() {
       )}
 
       {/* ======================= TAB: ARCHIVED ======================= */}
-      {activeTab === 'archived' && (
-        <div className="rounded-[28px] border border-white/80 bg-white/85 p-6 shadow-[0_12px_32px_rgba(25,45,100,0.04)] backdrop-blur-xl">
-          {visibleTasks.length === 0 ? (
+      {activeTab === 'archived' && !(isLoadingData && tasks.length === 0) && (
+        <div className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
+          {filteredFlatTasks.length === 0 ? (
             <EmptyState
-              icon={<Archive className="h-6 w-6 text-amber-600" />}
+              icon={<Archive className="h-6 w-6 text-amber-600" aria-hidden="true" />}
               title="No archived tasks"
-              description="Tasks moved to Archive will appear here. Their historical work sessions and time entries remain safely preserved in reports."
+              description="Archived tasks appear here with their historical work sessions preserved."
             />
           ) : (
             <div className="space-y-3">
-              {visibleTasks.map((task) => (
+              {filteredFlatTasks.map((task) => (
                 <TaskRow
                   key={task.id}
                   task={task}
@@ -884,6 +947,8 @@ export function MyTasksPage() {
                   timeEntries={timeEntries}
                   activeTimer={activeTimer}
                   nowMs={nowMs}
+                  workspaceTodayIso={todayIso}
+                  timeFormat={profile.timeFormat}
                   onToggleComplete={toggleTaskCompletion}
                   onStartTimer={startTaskTimer}
                   onPauseTimer={pauseActiveTimer}

@@ -38,7 +38,8 @@ import {
   type ReportSummaryMetrics,
   type TaskReportRow,
 } from '../../services/reportService';
-import { formatDuration, getLocalDateISO } from '../../lib/timeMath';
+import { addDaysISO, getWorkspaceTodayISO } from '../../services/dailyPlanning';
+import { formatDuration } from '../../lib/timeMath';
 import type { ReportPeriod, TaskPriority, TaskStatus } from '../../types/models';
 import { PriorityBadge, ProjectLabel, StatusBadge } from '../../components/ui/Badges';
 import { Button } from '../../components/ui/Button';
@@ -46,17 +47,12 @@ import { Input, Select } from '../../components/ui/Field';
 import { MetricCard } from '../../components/ui/MetricCard';
 import { Modal } from '../../components/ui/Modal';
 
-function shiftDays(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return getLocalDateISO(d);
-}
-
 type SortField = 'actual' | 'planned' | 'variance' | 'title' | 'status';
 type SortDirection = 'asc' | 'desc';
 
 export function ReportsPage() {
   const {
+    profile,
     tasks,
     projects,
     timeEntries,
@@ -65,11 +61,14 @@ export function ReportsPage() {
     activeElapsedSeconds,
   } = useWorkspace();
 
+  const timezone = profile.timezone || 'Asia/Kolkata';
+  const todayIso = getWorkspaceTodayISO(timezone);
+
   // Period and navigation state
   const [period, setPeriod] = useState<ReportPeriod>('weekly');
   const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
-  const [customStart, setCustomStart] = useState(() => shiftDays(-6));
-  const [customEnd, setCustomEnd] = useState(() => getLocalDateISO());
+  const [customStart, setCustomStart] = useState(() => addDaysISO(todayIso, -6));
+  const [customEnd, setCustomEnd] = useState(() => todayIso);
 
   // Filters & sorting
   const [projectFilter, setProjectFilter] = useState<string>('all');
@@ -82,10 +81,10 @@ export function ReportsPage() {
   const [hoveredBarIndex, setHoveredBarIndex] = useState<number | null>(null);
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
 
-  // Computed date range based on period and anchor
+  // Computed date range based on period and anchor in workspace timezone
   const dateRange = useMemo(
-    () => getReportDateRange(period, anchorDate, customStart, customEnd),
-    [period, anchorDate, customStart, customEnd]
+    () => getReportDateRange(period, anchorDate, customStart, customEnd, timezone),
+    [period, anchorDate, customStart, customEnd, timezone]
   );
 
   // Formatted date range label for UI
@@ -94,16 +93,16 @@ export function ReportsPage() {
     [period, dateRange]
   );
 
-  // Daily aggregations with midnight-splitting
+  // Daily aggregations with midnight-splitting in workspace timezone
   const dailyAggregations: DayAggregation[] = useMemo(
-    () => calculateDailyAggregations(timeEntries, dateRange),
-    [timeEntries, dateRange]
+    () => calculateDailyAggregations(timeEntries, dateRange, timezone),
+    [timeEntries, dateRange, timezone]
   );
 
   // Raw task rows
   const rawTaskRows: TaskReportRow[] = useMemo(
-    () => calculateTaskReportRows(tasks, projects, timeEntries, dateRange, projectFilter),
-    [tasks, projects, timeEntries, dateRange, projectFilter]
+    () => calculateTaskReportRows(tasks, projects, timeEntries, dateRange, projectFilter, timezone),
+    [tasks, projects, timeEntries, dateRange, projectFilter, timezone]
   );
 
   // Filtered & sorted task rows
@@ -144,13 +143,12 @@ export function ReportsPage() {
 
   // Check if current anchor is today / current week
   const isCurrentPeriod = useMemo(() => {
-    const today = getLocalDateISO();
-    if (period === 'daily') return dateRange.start === today;
+    if (period === 'daily') return dateRange.start === todayIso;
     if (period === 'weekly' || period === 'monthly') {
-      return today >= dateRange.start && today <= dateRange.end;
+      return todayIso >= dateRange.start && todayIso <= dateRange.end;
     }
     return false;
-  }, [period, dateRange]);
+  }, [period, dateRange, todayIso]);
 
   // Handlers for period navigation
   const handlePrevPeriod = () => {

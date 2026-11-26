@@ -4,6 +4,7 @@ import type {
   Project,
   ReportPeriod,
   Task,
+  TaskCalendarBlock,
   TimeEntry,
 } from '../types/models';
 import {
@@ -76,46 +77,48 @@ export function getReportDateRange(
   period: ReportPeriod,
   anchorDate: Date = new Date(),
   customStart?: string,
-  customEnd?: string
+  customEnd?: string,
+  timezone?: string
 ): DateRange {
+  const anchorIso = timezone
+    ? getDateISOInTimezone(anchorDate, timezone)
+    : getLocalDateISO(anchorDate);
+
   if (period === 'custom') {
-    const start = customStart || getLocalDateISO(anchorDate);
+    const start = customStart || anchorIso;
     const end = customEnd || start;
     return start <= end ? { start, end } : { start: end, end: start };
   }
 
-  const year = anchorDate.getFullYear();
-  const month = anchorDate.getMonth();
-  const date = anchorDate.getDate();
+  const [year, monthNum, date] = anchorIso.split('-').map(Number);
 
   if (period === 'daily') {
-    const iso = getLocalDateISO(anchorDate);
-    return { start: iso, end: iso };
+    return { start: anchorIso, end: anchorIso };
   }
 
   if (period === 'weekly') {
-    // ISO week: Monday is 1, Sunday is 7 (in JS getDay(): Sunday is 0)
-    const dayOfWeek = anchorDate.getDay();
+    const utcAnchor = new Date(Date.UTC(year, monthNum - 1, date, 12, 0, 0));
+    const dayOfWeek = utcAnchor.getUTCDay();
     const distanceToMonday = (dayOfWeek + 6) % 7;
-    const monday = new Date(year, month, date - distanceToMonday);
-    const sunday = new Date(year, month, date - distanceToMonday + 6);
+    const monday = new Date(Date.UTC(year, monthNum - 1, date - distanceToMonday, 12, 0, 0));
+    const sunday = new Date(Date.UTC(year, monthNum - 1, date - distanceToMonday + 6, 12, 0, 0));
     return {
-      start: getLocalDateISO(monday),
-      end: getLocalDateISO(sunday),
+      start: monday.toISOString().slice(0, 10),
+      end: sunday.toISOString().slice(0, 10),
     };
   }
 
   if (period === 'monthly') {
-    const firstDay = new Date(year, month, 1);
-    const lastDay = new Date(year, month + 1, 0);
+    const firstDay = `${year}-${String(monthNum).padStart(2, '0')}-01`;
+    const lastDayNum = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
+    const lastDay = `${year}-${String(monthNum).padStart(2, '0')}-${String(lastDayNum).padStart(2, '0')}`;
     return {
-      start: getLocalDateISO(firstDay),
-      end: getLocalDateISO(lastDay),
+      start: firstDay,
+      end: lastDay,
     };
   }
 
-  const today = getLocalDateISO(anchorDate);
-  return { start: today, end: today };
+  return { start: anchorIso, end: anchorIso };
 }
 
 /**
@@ -317,15 +320,17 @@ export function calculateDailyAggregations(
   const startDate = new Date(sy, sm - 1, sd);
   const endDate = new Date(ey, em - 1, ed);
 
-  // Initialize day map
+  // Initialize day map using pure UTC calendar stepping (immune to local DST/timezone offset)
   const daysMap = new Map<string, { seconds: number; count: number; dayName: string }>();
-  const curr = new Date(startDate);
+  const startUtcNoon = Date.UTC(sy, sm - 1, sd, 12, 0, 0);
+  const endUtcNoon = Date.UTC(ey, em - 1, ed, 12, 0, 0);
+  const dayMs = 24 * 60 * 60 * 1000;
 
-  while (curr <= endDate) {
-    const iso = getLocalDateISO(curr);
-    const dayName = curr.toLocaleDateString('en-US', { weekday: 'short' });
+  for (let ms = startUtcNoon; ms <= endUtcNoon; ms += dayMs) {
+    const dt = new Date(ms);
+    const iso = dt.toISOString().slice(0, 10);
+    const dayName = dt.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' });
     daysMap.set(iso, { seconds: 0, count: 0, dayName });
-    curr.setDate(curr.getDate() + 1);
   }
 
   // Aggregate sessions
@@ -359,7 +364,8 @@ export function calculateTaskReportRows(
   projects: Project[],
   entries: TimeEntry[],
   dateRange: DateRange,
-  projectFilter: string = 'all'
+  projectFilter: string = 'all',
+  timezone?: string
 ): TaskReportRow[] {
   const projectMap = new Map(projects.map((p) => [p.id, p]));
 
@@ -369,7 +375,7 @@ export function calculateTaskReportRows(
     if (entry.status !== 'completed' || !entry.taskId) continue;
     if (projectFilter !== 'all' && entry.projectId !== projectFilter) continue;
 
-    const slices = splitSessionByDay(entry, dateRange);
+    const slices = splitSessionByDay(entry, dateRange, timezone);
     let taskEntrySeconds = 0;
     for (const slice of slices) {
       if (slice.date >= dateRange.start && slice.date <= dateRange.end) {
@@ -774,12 +780,67 @@ export type WorkOverviewPeriod =
 export interface WorkOverviewOptions {
   period: WorkOverviewPeriod;
   tasks: readonly Task[];
+  calendarBlocks?: readonly TaskCalendarBlock[];
   timeEntries: readonly TimeEntry[];
   activeTimer?: ActiveTimerState | null;
   activeElapsedSeconds?: number;
   customRange?: { start: string; end: string };
   timezone?: string;
   now?: Date;
+}
+
+export interface DailyTrackedSummary {
+  dateIso: string;
+  savedSeconds: number;
+  liveSeconds: number;
+  totalSeconds: number;
+  isLiveActive: boolean;
+}
+
+/**
+ * Computes tracked time for a single calendar date using midnight-splitting in the
+ * configured workspace timezone, matching Reports & Work Overview without double counting.
+ */
+export function calculateDailyTrackedSummary(options: {
+  timeEntries: readonly TimeEntry[];
+  activeTimer?: ActiveTimerState | null;
+  activeElapsedSeconds?: number;
+  dateIso: string;
+  timezone?: string;
+  now?: Date;
+}): DailyTrackedSummary {
+  const {
+    timeEntries,
+    activeTimer = null,
+    activeElapsedSeconds = 0,
+    dateIso,
+    timezone = 'Asia/Kolkata',
+    now = new Date(),
+  } = options;
+
+  let savedSeconds = 0;
+  const singleDayRange: DateRange = { start: dateIso, end: dateIso };
+  for (const entry of timeEntries) {
+    if (entry.status !== 'completed') continue;
+    const slices = splitSessionByDay(entry, singleDayRange, timezone);
+    for (const slice of slices) {
+      if (slice.date === dateIso) {
+        savedSeconds += slice.seconds;
+      }
+    }
+  }
+
+  const todayIso = getDateISOInTimezone(now, timezone);
+  const isLiveActive = activeTimer?.status === 'running' && dateIso === todayIso;
+  const liveSeconds = isLiveActive ? Math.max(0, Math.floor(activeElapsedSeconds)) : 0;
+
+  return {
+    dateIso,
+    savedSeconds,
+    liveSeconds,
+    totalSeconds: savedSeconds + liveSeconds,
+    isLiveActive,
+  };
 }
 
 export interface WorkOverviewMetrics {
@@ -808,6 +869,7 @@ export function calculateWorkOverviewMetrics(
   const {
     period,
     tasks,
+    calendarBlocks,
     timeEntries,
     activeTimer = null,
     activeElapsedSeconds = 0,
@@ -899,6 +961,15 @@ export function calculateWorkOverviewMetrics(
       (t) => !t.isArchived && t.status !== 'completed'
     ).length;
   } else if (dateRange) {
+    const blocksByTaskId = new Map<string, readonly TaskCalendarBlock[]>();
+    if (calendarBlocks) {
+      for (const b of calendarBlocks) {
+        const arr = (blocksByTaskId.get(b.taskId) as TaskCalendarBlock[] | undefined) ?? [];
+        arr.push(b);
+        blocksByTaskId.set(b.taskId, arr);
+      }
+    }
+
     for (const t of tasks) {
       if (t.isArchived) continue;
 
@@ -921,12 +992,24 @@ export function calculateWorkOverviewMetrics(
           completedTasksCount += 1;
         }
       } else {
-        // Remaining tasks: count incomplete tasks scheduled within that period
-        if (
+        // Remaining tasks: count incomplete tasks with a block in dateRange OR scheduled within dateRange
+        const taskBlocks = blocksByTaskId.get(t.id) ?? [];
+        const hasBlockInRange = taskBlocks.some(
+          (b) => b.blockDate >= dateRange.start && b.blockDate <= dateRange.end
+        );
+        const scheduledInRange =
+          !t.scheduledEndDate &&
           t.scheduledDate !== null &&
           t.scheduledDate >= dateRange.start &&
-          t.scheduledDate <= dateRange.end
-        ) {
+          t.scheduledDate <= dateRange.end;
+        const fallbackMultiDayInRange =
+          Boolean(t.scheduledEndDate) &&
+          taskBlocks.length === 0 &&
+          t.scheduledDate !== null &&
+          t.scheduledDate <= dateRange.end &&
+          (t.scheduledEndDate as string) >= dateRange.start;
+
+        if (hasBlockInRange || scheduledInRange || fallbackMultiDayInRange) {
           remainingTasksCount += 1;
         }
       }

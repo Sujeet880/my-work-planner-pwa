@@ -12,6 +12,7 @@ import { taskService } from '../services/taskService';
 import { timerService } from '../services/timerService';
 import { calendarService } from '../services/calendarService';
 import { calculateSchedulePlan } from '../services/schedulingEngine';
+import { getWorkspaceTodayISO } from '../services/dailyPlanning';
 import type {
   ActiveTimerState,
   CalendarConnection,
@@ -83,6 +84,8 @@ export interface WorkspaceContextValue {
 
   // Loading & refresh state
   isLoadingData: boolean;
+  hasLoadedOnce: boolean;
+  dataError: string | null;
   refreshData: () => Promise<void>;
 
   // Drawers & Modals (TaskFormModal)
@@ -138,7 +141,7 @@ export interface WorkspaceContextValue {
   startTaskTimer: (taskId: string) => void;
   pauseActiveTimer: () => void;
   resumeActiveTimer: () => void;
-  stopAndSaveActiveTimer: () => void;
+  stopAndSaveActiveTimer: () => Promise<void>;
   toggleRecoveringPreview: () => void;
 
   // Time entry actions
@@ -175,6 +178,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [activeTimer, setActiveTimer] = useState<ActiveTimerState | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(false);
+  const [dataError, setDataError] = useState<string | null>(null);
 
   // Modals & Drawers
   const [taskDrawerOpen, setTaskDrawerOpen] = useState(false);
@@ -222,6 +227,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const loadUserData = useCallback(
     async (userId: string) => {
       setIsLoadingData(true);
+      setDataError(null);
+      const errors: string[] = [];
       try {
         const [tasksRes, projectsRes, timerRes, sessionsRes, calendarRes, blocksRes] = await Promise.all([
           taskService.fetchTasks(userId),
@@ -233,19 +240,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         ]);
 
         if (tasksRes.error) {
-          showToast(`Could not load tasks from database: ${tasksRes.error}`, 'warning');
+          errors.push(`tasks: ${tasksRes.error}`);
         } else if (tasksRes.data) {
           setTasks(tasksRes.data);
         }
 
         if (projectsRes.error) {
-          showToast(`Could not load projects from database: ${projectsRes.error}`, 'warning');
+          errors.push(`projects: ${projectsRes.error}`);
         } else if (projectsRes.data) {
           setProjects(projectsRes.data);
         }
 
         if (blocksRes.error) {
-          showToast(`Could not load calendar blocks: ${blocksRes.error}`, 'warning');
+          errors.push(`calendar blocks: ${blocksRes.error}`);
         } else if (blocksRes.data) {
           setCalendarBlocks(blocksRes.data);
         }
@@ -258,7 +265,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (sessionsRes.error) {
-          showToast(`Could not load work sessions: ${sessionsRes.error}`, 'warning');
+          errors.push(`work sessions: ${sessionsRes.error}`);
         } else if (sessionsRes.data) {
           setTimeEntries(sessionsRes.data);
         }
@@ -280,9 +287,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             syncedTasksCount: calendarRes.data.syncedTasksCount,
           });
         }
+
+        if (errors.length > 0) {
+          const msg = `Could not refresh ${errors.join(', ')}.`;
+          setDataError(msg);
+          showToast(msg, 'warning');
+        } else {
+          setHasLoadedOnce(true);
+        }
       } catch (err) {
         console.error('Error loading workspace data:', err);
-        showToast('Could not load workspace data from database.', 'warning');
+        const msg = 'Could not load workspace data from database.';
+        setDataError(msg);
+        showToast(msg, 'warning');
       } finally {
         setIsLoadingData(false);
       }
@@ -302,6 +319,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setProjects([]);
       setTimeEntries([]);
       setActiveTimer(null);
+      setDataError(null);
+      setHasLoadedOnce(false);
       setCalendarConnection(INITIAL_EMPTY_CALENDAR_CONNECTION);
     }
   }, [isAuthenticated, user?.id, loadUserData]);
@@ -342,11 +361,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [activeTimer, tasks]
   );
 
-  const openCreateTaskDrawer = useCallback((defaultDate: string | null = getLocalDateISO()) => {
-    setEditingTask(null);
-    setTaskDrawerDefaultDate(defaultDate);
-    setTaskDrawerOpen(true);
-  }, []);
+  const openCreateTaskDrawer = useCallback(
+    (defaultDate?: string | null) => {
+      const resolvedDefault =
+        defaultDate === undefined ? getWorkspaceTodayISO(profile.timezone) : defaultDate;
+      setEditingTask(null);
+      setTaskDrawerDefaultDate(resolvedDefault);
+      setTaskDrawerOpen(true);
+    },
+    [profile.timezone]
+  );
 
   const openEditTaskDrawer = useCallback((task: Task) => {
     setEditingTask(task);
@@ -529,7 +553,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     showToast('Timer paused.', 'info');
   }, [activeTimer, isAuthenticated, profile.id, showToast, tasks, timeEntries, user?.id]);
 
-  const stopAndSaveActiveTimer = useCallback(() => {
+  const stopAndSaveActiveTimer = useCallback(async (): Promise<void> => {
     if (!activeTimer) return;
     const prevTimer = activeTimer;
     const prevEntries = [...timeEntries];
@@ -560,18 +584,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setActiveTimer(null);
 
     if (isAuthenticated && user?.id) {
-      timerService.stopTimer(user.id).then((res) => {
-        if (res.error) {
-          showToast(`Could not stop timer: ${res.error}`, 'warning');
-          setActiveTimer(prevTimer);
-          setTimeEntries(prevEntries);
-        } else if (res.savedSession && optimisticSession) {
-          setTimeEntries((prev) => [
-            res.savedSession!,
-            ...prev.filter((e) => e.id !== optimisticSession!.id),
-          ]);
-        }
-      });
+      const res = await timerService.stopTimer(user.id);
+      if (res.error) {
+        showToast(`Could not stop timer: ${res.error}`, 'warning');
+        setActiveTimer(prevTimer);
+        setTimeEntries(prevEntries);
+        return;
+      } else if (res.savedSession && optimisticSession) {
+        setTimeEntries((prev) => [
+          res.savedSession!,
+          ...prev.filter((e) => e.id !== optimisticSession!.id),
+        ]);
+      }
     }
 
     showToast('Time entry saved.', 'success');
@@ -1199,7 +1223,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      showToast(dateIso ? `Task scheduled for ${dateIso}.` : 'Task moved to Inbox.', 'success');
+      showToast(dateIso ? `Task scheduled for ${dateIso}.` : 'Task moved to Unscheduled.', 'success');
     },
     [isAuthenticated, refreshCalendarBlocks, showToast, tasks, user?.id]
   );
@@ -1498,6 +1522,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       activeElapsedSeconds,
       activeTask,
       isLoadingData,
+      hasLoadedOnce,
+      dataError,
       refreshData,
       taskDrawerOpen,
       taskModalOpen: taskDrawerOpen,
@@ -1559,12 +1585,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       confirmDeleteTask,
       confirmSaveAndSwitch,
       confirmStopSaveAndComplete,
+      dataError,
       deleteProject,
       deleteTask,
       deleteTaskModalOpen,
       deleteTimeEntry,
       editingTask,
       globalSearchQuery,
+      hasLoadedOnce,
       isLoadingData,
       isSyncingCalendar,
       manualEntryDefaultTaskId,

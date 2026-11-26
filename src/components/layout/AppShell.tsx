@@ -23,7 +23,8 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { discussionService } from '../../services/discussionService';
-import { formatClockHHMMSS, getLocalDateISO } from '../../lib/timeMath';
+import { getWorkspaceTodayISO } from '../../services/dailyPlanning';
+import { formatClockHHMMSS } from '../../lib/timeMath';
 import { OfflineIndicator } from '../pwa/OfflineIndicator';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { TaskFormModal } from '../tasks/TaskFormModal';
@@ -37,7 +38,7 @@ const PRIMARY_NAV = [
   { to: '/calendar', label: 'Calendar', icon: Calendar },
   { to: '/tasks', label: 'My Tasks', icon: CheckSquare },
   { to: '/projects', label: 'Projects', icon: Layers },
-  { to: '/inbox', label: 'Inbox', icon: Inbox, showUnread: true },
+  { to: '/inbox', label: 'Client Inbox', icon: Inbox, showUnread: true },
   { to: '/time-tracker', label: 'Time Tracker', icon: Timer },
   { to: '/reports', label: 'Reports', icon: BarChart3 },
   { to: '/settings', label: 'Settings', icon: Settings },
@@ -56,7 +57,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, profile: authProfile } = useAuth();
   const {
     profile,
-    tasks,
     activeTimer,
     activeTask,
     activeElapsedSeconds,
@@ -101,10 +101,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [user?.id]);
 
-  const todayIso = getLocalDateISO();
-  const todayPendingCount = tasks.filter(
-    (t) => !t.isArchived && t.status !== 'completed' && t.scheduledDate === todayIso
-  ).length;
+  const todayIso = getWorkspaceTodayISO(profile.timezone);
 
   const isItemActive = (to: string): boolean => {
     const path = location.pathname;
@@ -369,9 +366,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="grid h-16 grid-cols-4 items-center">
           {[
             { to: '/dashboard', label: 'Dashboard', icon: Home },
+            { to: '/calendar', label: 'Calendar', icon: Calendar },
             { to: '/tasks', label: 'Tasks', icon: CheckSquare },
             { to: '/time-tracker', label: 'Timer', icon: Timer },
-            { to: '/reports', label: 'Reports', icon: BarChart3 },
           ].map((item) => {
             const Icon = item.icon;
             const active = isItemActive(item.to);

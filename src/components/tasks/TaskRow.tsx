@@ -21,7 +21,8 @@ import {
   getLocalDateISO,
   isTaskOverdue,
 } from '../../lib/timeMath';
-import type { ActiveTimerState, Project, Task, TimeEntry } from '../../types/models';
+import type { ActiveTimerState, Profile, Project, Task, TaskCalendarBlock, TimeEntry } from '../../types/models';
+import { formatTimeDisplay } from '../../services/dailyPlanning';
 import { PriorityBadge, StatusBadge } from '../ui/Badges';
 
 export interface TaskRowProps {
@@ -35,6 +36,13 @@ export interface TaskRowProps {
   onPauseTimer: () => void;
   onEditTask: (task: Task) => void;
   compact?: boolean;
+  /** Blocks specifically on the current context date (e.g. Today or Upcoming next date) */
+  contextBlocks?: TaskCalendarBlock[];
+  contextDurationMinutes?: number | null;
+  hasNoTimeSet?: boolean;
+  hasMissedEarlierBlock?: boolean;
+  workspaceTodayIso?: string;
+  timeFormat?: Profile['timeFormat'];
 }
 
 export function TaskRow({
@@ -48,6 +56,12 @@ export function TaskRow({
   onPauseTimer,
   onEditTask,
   compact = false,
+  contextBlocks,
+  contextDurationMinutes,
+  hasNoTimeSet,
+  hasMissedEarlierBlock,
+  workspaceTodayIso,
+  timeFormat = '12h',
 }: TaskRowProps) {
   const { requestDeleteTask, archiveTask } = useWorkspace();
   const navigate = useNavigate();
@@ -65,15 +79,27 @@ export function TaskRow({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [menuOpen]);
 
-  const todayIso = getLocalDateISO();
+  const todayIso = workspaceTodayIso || getLocalDateISO();
   const isCompleted = task.status === 'completed';
-  const overdue = isTaskOverdue(task, todayIso);
+  const overdue =
+    task.status !== 'completed' &&
+    !task.isArchived &&
+    !(contextBlocks && contextBlocks.length > 0) &&
+    isTaskOverdue(
+      {
+        ...task,
+        scheduledDate: task.scheduledEndDate || task.scheduledDate,
+      },
+      todayIso
+    );
   const isThisTaskActive = activeTimer?.taskId === task.id;
   const isRunning = isThisTaskActive && activeTimer?.status === 'running';
 
   const liveActualSeconds = calculateLiveActualSeconds(timeEntries, activeTimer, task.id, nowMs);
-  const plannedLabel = task.plannedDurationMinutes
-    ? formatDuration(task.plannedDurationMinutes * 60)
+  const effectivePlannedMinutes =
+    contextDurationMinutes !== undefined ? contextDurationMinutes : task.plannedDurationMinutes;
+  const plannedLabel = effectivePlannedMinutes
+    ? formatDuration(effectivePlannedMinutes * 60)
     : '—';
   const actualLabel = formatDuration(liveActualSeconds);
 
@@ -87,15 +113,22 @@ export function TaskRow({
     ? `${task.dailyPlannedMinutes / 60}h/day`
     : '';
 
-  const scheduleText = task.scheduledDate
-    ? task.scheduledDate === todayIso
-      ? task.scheduledStartTime
-        ? `Today · ${task.scheduledStartTime}`
-        : 'Today'
-      : task.scheduledStartTime
-        ? `${task.scheduledDate} · ${task.scheduledStartTime}`
-        : task.scheduledDate
-    : 'Inbox';
+  const scheduleText =
+    contextBlocks && contextBlocks.length > 0
+      ? contextBlocks
+          .map((b) => `${formatTimeDisplay(b.startTime, timeFormat)}–${formatTimeDisplay(b.endTime, timeFormat)}`)
+          .join(' · ')
+      : task.scheduledDate
+        ? task.scheduledDate === todayIso
+          ? task.scheduledStartTime
+            ? `Today · ${formatTimeDisplay(task.scheduledStartTime, timeFormat)}`
+            : hasNoTimeSet
+              ? 'Today · No time set'
+              : 'Today'
+          : task.scheduledStartTime
+            ? `${task.scheduledDate} · ${formatTimeDisplay(task.scheduledStartTime, timeFormat)}`
+            : `${task.scheduledDate} · No time set`
+        : 'Unscheduled';
 
   return (
     <div
@@ -146,9 +179,15 @@ export function TaskRow({
               <span className="text-[#98A2B3]">No project</span>
             )}
 
-            {isMultiDay ? (
+            {contextBlocks && contextBlocks.length > 0 ? (
               <span className="inline-flex items-center gap-1 rounded-md bg-[#EDF2FE] px-2 py-0.5 text-[11px] font-semibold text-[#2F65F6] border border-[#DDE7FD] tabular-nums-strict">
-                <CalendarRange className="h-3 w-3" />
+                <Calendar className="h-3 w-3" aria-hidden="true" />
+                <span>{scheduleText}</span>
+                {isMultiDay && <span className="text-[#4968D6]">· Multi-day</span>}
+              </span>
+            ) : isMultiDay ? (
+              <span className="inline-flex items-center gap-1 rounded-md bg-[#EDF2FE] px-2 py-0.5 text-[11px] font-semibold text-[#2F65F6] border border-[#DDE7FD] tabular-nums-strict">
+                <CalendarRange className="h-3 w-3" aria-hidden="true" />
                 <span>
                   {task.scheduledDate} – {task.scheduledEndDate}
                   {dailyHours ? ` · ${dailyHours}` : ''}
@@ -158,6 +197,12 @@ export function TaskRow({
               <span className="inline-flex items-center gap-1 tabular-nums-strict">
                 <Calendar className="h-3 w-3 text-[#98A2B3]" aria-hidden="true" />
                 <span className={overdue ? 'font-medium text-[#C2414B]' : ''}>{scheduleText}</span>
+              </span>
+            )}
+
+            {hasMissedEarlierBlock && (
+              <span className="rounded-full bg-[#FEF3E2] px-2 py-0.5 text-[10px] font-semibold text-[#B7791F]">
+                Carryover
               </span>
             )}
 
@@ -172,7 +217,7 @@ export function TaskRow({
         <div className="text-right hidden sm:block">
           <div className="text-xs font-semibold text-[#1A1F2C] tabular-nums-strict">
             <span className={isThisTaskActive ? 'text-[#2F65F6]' : ''}>{actualLabel}</span>
-            {task.plannedDurationMinutes && (
+            {effectivePlannedMinutes && (
               <>
                 <span className="mx-1 text-[#98A2B3]">/</span>
                 <span className="text-[#7E8B9B]">{plannedLabel}</span>
@@ -180,7 +225,7 @@ export function TaskRow({
             )}
           </div>
           <div className="text-[10px] text-[#98A2B3]">
-            {task.plannedDurationMinutes ? 'Actual / Planned' : 'Actual time'}
+            {effectivePlannedMinutes ? 'Actual / Planned' : 'Actual time'}
           </div>
         </div>
 

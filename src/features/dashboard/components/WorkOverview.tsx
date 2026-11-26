@@ -53,11 +53,14 @@ export function WorkOverview({
 
   // Prefer props if provided, otherwise consume from WorkspaceContext
   const tasks = propTasks ?? workspace.tasks;
+  const calendarBlocks = workspace.calendarBlocks;
   const timeEntries = propTimeEntries ?? workspace.timeEntries;
   const activeTimer = propActiveTimer !== undefined ? propActiveTimer : workspace.activeTimer;
   const activeElapsedSeconds = propActiveElapsedSeconds ?? workspace.activeElapsedSeconds;
   const timezone = propTimezone || workspace.profile?.timezone || 'Asia/Kolkata';
   const isLoading = propIsLoading ?? workspace.isLoadingData;
+  const effectiveError = propError !== undefined ? propError : workspace.dataError;
+  const effectiveRetry = onRetry ?? workspace.refreshData;
 
   const [period, setPeriod] = useState<WorkOverviewPeriod>(initialPeriod);
 
@@ -79,6 +82,7 @@ export function WorkOverview({
     return calculateWorkOverviewMetrics({
       period,
       tasks,
+      calendarBlocks,
       timeEntries,
       activeTimer,
       activeElapsedSeconds,
@@ -88,6 +92,7 @@ export function WorkOverview({
   }, [
     period,
     tasks,
+    calendarBlocks,
     timeEntries,
     activeTimer,
     activeElapsedSeconds,
@@ -176,23 +181,33 @@ export function WorkOverview({
         </div>
       )}
 
-      {/* Error State */}
-      {propError ? (
-        <div className="mt-4 rounded-xl border border-[#FDE8E8] bg-[#FEF2F2] p-3 text-xs text-[#991B1B] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0 text-[#DC2626]" />
-            <span>{propError}</span>
+      {/* Error State (preserves existing data if available) */}
+      {effectiveError && (
+        <div
+          role="alert"
+          className="mt-4 rounded-xl border border-[#FDE8E8] bg-[#FEF2F2] p-3 text-xs text-[#991B1B] flex items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#DC2626]" aria-hidden="true" />
+            <span>
+              {tasks.length > 0 || timeEntries.length > 0
+                ? 'Could not refresh overview. Existing totals may be out of date.'
+                : effectiveError}
+            </span>
           </div>
-          {onRetry && (
+          {effectiveRetry && (
             <button
-              onClick={onRetry}
-              className="font-semibold underline hover:text-[#7F1D1D] cursor-pointer"
+              type="button"
+              onClick={effectiveRetry}
+              className="font-semibold underline hover:text-[#7F1D1D] cursor-pointer shrink-0"
             >
               Retry
             </button>
           )}
         </div>
-      ) : (
+      )}
+
+      {(!effectiveError || tasks.length > 0 || timeEntries.length > 0) && (
         /* Main Chart + Metrics Display */
         <div className="mt-4 flex items-center justify-between gap-4">
           {/* Left: SVG Circular Donut Chart */}

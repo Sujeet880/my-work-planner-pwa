@@ -1,10 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import {
-  calculateSavedWorkSeconds,
-  getLocalDateISO,
-  isTaskOverdue,
-} from '../../lib/timeMath';
+  calculateDailyTrackedSummary,
+  getReportDateRange,
+} from '../../services/reportService';
+import {
+  addDaysISO,
+  formatDateHeaderInTimezone,
+  selectDailyPlanningSnapshot,
+} from '../../services/dailyPlanning';
 import { DashboardHeader } from './components/DashboardHeader';
 import { ActiveTaskCard } from './components/ActiveTaskCard';
 import { WorkOverview } from './components/WorkOverview';
@@ -14,12 +18,17 @@ import { WeeklyTimeOverview } from './components/WeeklyTimeOverview';
 
 export function DashboardPage() {
   const {
+    profile,
     tasks,
+    calendarBlocks,
     projects,
     timeEntries,
     activeTimer,
     activeTask,
     activeElapsedSeconds,
+    isLoadingData,
+    dataError,
+    refreshData,
     openCreateTaskDrawer,
     openEditTaskDrawer,
     toggleTaskCompletion,
@@ -33,93 +42,84 @@ export function DashboardPage() {
   const [statusFilter, setStatusFilter] = useState<DashboardFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const todayIso = getLocalDateISO();
+  const timezone = profile.timezone || 'Asia/Kolkata';
 
-  // Greeting & Date
-  const greeting = useMemo(() => {
-    const hour = new Date().getHours();
-    if (hour < 12) return 'Good morning';
-    if (hour < 18) return 'Good afternoon';
-    return 'Good evening';
-  }, []);
-
-  const formattedDate = useMemo(() => {
-    return new Intl.DateTimeFormat('en-US', {
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-    }).format(new Date());
-  }, []);
-
-  // Today's scheduled + overdue incomplete tasks
-  const todayTasks = useMemo(
+  const snapshot = useMemo(
     () =>
-      tasks.filter(
-        (t) =>
-          !t.isArchived &&
-          (t.scheduledDate === todayIso || isTaskOverdue(t, todayIso))
-      ),
-    [tasks, todayIso]
+      selectDailyPlanningSnapshot({
+        tasks,
+        calendarBlocks,
+        timezone,
+      }),
+    [tasks, calendarBlocks, timezone]
   );
 
-  const filteredTodayTasks = useMemo(() => {
-    let list = todayTasks;
+  const todayIso = snapshot.todayIso;
+
+  // Workspace-timezone greeting & date
+  const greeting = useMemo(() => {
+    try {
+      const hourStr = new Intl.DateTimeFormat('en-US', {
+        timeZone: timezone,
+        hour: 'numeric',
+        hour12: false,
+      }).format(new Date());
+      const hour = Number(hourStr);
+      if (hour < 12) return 'Good morning';
+      if (hour < 18) return 'Good afternoon';
+      return 'Good evening';
+    } catch {
+      const hour = new Date().getHours();
+      if (hour < 12) return 'Good morning';
+      if (hour < 18) return 'Good afternoon';
+      return 'Good evening';
+    }
+  }, [timezone]);
+
+  const formattedDate = useMemo(
+    () => formatDateHeaderInTimezone(timezone),
+    [timezone]
+  );
+
+  const filteredTodayEntries = useMemo(() => {
+    let list = snapshot.todayEntries;
     if (statusFilter !== 'all') {
-      list = list.filter((t) => t.status === statusFilter);
+      list = list.filter((e) => e.task.status === statusFilter);
     }
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
+      const q = searchQuery.trim().toLowerCase();
       list = list.filter(
-        (t) =>
-          t.title.toLowerCase().includes(q) ||
-          t.description?.toLowerCase().includes(q)
+        (e) =>
+          e.task.title.toLowerCase().includes(q) ||
+          e.task.description?.toLowerCase().includes(q)
       );
     }
     return list;
-  }, [todayTasks, statusFilter, searchQuery]);
+  }, [snapshot.todayEntries, statusFilter, searchQuery]);
 
-  // Upcoming scheduled tasks (next 3-4 tasks scheduled after today)
-  const upcomingTasks = useMemo(
-    () =>
-      tasks
-        .filter(
-          (t) =>
-            !t.isArchived &&
-            t.status !== 'completed' &&
-            t.scheduledDate !== null &&
-            t.scheduledDate > todayIso
-        )
-        .sort((a, b) => (a.scheduledDate ?? '').localeCompare(b.scheduledDate ?? ''))
-        .slice(0, 4),
-    [tasks, todayIso]
+  const filteredOverdueEntries = useMemo(() => {
+    if (!searchQuery.trim()) return snapshot.overdueEntries;
+    const q = searchQuery.trim().toLowerCase();
+    return snapshot.overdueEntries.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.description?.toLowerCase().includes(q)
+    );
+  }, [snapshot.overdueEntries, searchQuery]);
+
+  const upcomingPreview = useMemo(
+    () => snapshot.upcomingEntries.slice(0, 4),
+    [snapshot.upcomingEntries]
   );
-
-  // Today's task counts
-  const completedTodayCount = todayTasks.filter((t) => t.status === 'completed').length;
-  const totalTodayCount = todayTasks.length;
-  const remainingTodayCount = totalTodayCount - completedTodayCount;
-  const todoCount = todayTasks.filter((t) => t.status === 'todo').length;
-  const inProgressCount = todayTasks.filter((t) => t.status === 'in_progress').length;
-
-  // Tracked time today
-  const savedEntriesToday = useMemo(
-    () =>
-      timeEntries.filter(
-        (e) => e.status === 'completed' && e.startedAt.startsWith(todayIso)
-      ),
-    [timeEntries, todayIso]
-  );
-
-  const savedTodaySeconds = calculateSavedWorkSeconds(savedEntriesToday);
-  const liveTrackedTodaySeconds = savedTodaySeconds + activeElapsedSeconds;
 
   // Candidate task to quick-start when idle
   const quickStartCandidate = useMemo(
     () =>
-      todayTasks.find((t) => t.status !== 'completed') ||
+      snapshot.todayEntries.find((e) => e.task.status !== 'completed')?.task ||
+      snapshot.overdueEntries[0] ||
       tasks.find((t) => !t.isArchived && t.status !== 'completed') ||
       null,
-    [todayTasks, tasks]
+    [snapshot.todayEntries, snapshot.overdueEntries, tasks]
   );
 
   const quickStartProject = projects.find(
@@ -127,50 +127,41 @@ export function DashboardPage() {
   );
   const activeProject = projects.find((p) => p.id === activeTask?.projectId);
 
-  // Weekly Tracked Time & 7-Day Mini Bar Chart (Mon - Sun)
+  // Weekly Tracked Time & 7-Day Mini Bar Chart (Mon - Sun in workspace timezone, matching Reports)
   const { weekDays, weekTotalSeconds, weekDateRange, maxDaySeconds } = useMemo(() => {
-    const now = new Date();
-    // Monday as start of week
-    const dayOfWeek = (now.getDay() + 6) % 7; // 0 for Mon, 6 for Sun
-    const monday = new Date(now);
-    monday.setDate(now.getDate() - dayOfWeek);
-    monday.setHours(0, 0, 0, 0);
-
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
-
-    const startMonth = monday.toLocaleDateString('en-US', { month: 'short' });
-    const endMonth = sunday.toLocaleDateString('en-US', { month: 'short' });
+    const [y, m, d] = todayIso.split('-').map(Number);
+    const anchorUtc = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    const weekRange = getReportDateRange('weekly', anchorUtc);
+    const monDate = new Date(`${weekRange.start}T12:00:00Z`);
+    const sunDate = new Date(`${weekRange.end}T12:00:00Z`);
+    const startMonth = monDate.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short' });
+    const endMonth = sunDate.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short' });
     const rangeText =
       startMonth === endMonth
-        ? `${startMonth} ${monday.getDate()} – ${sunday.getDate()}`
-        : `${startMonth} ${monday.getDate()} – ${endMonth} ${sunday.getDate()}`;
+        ? `${startMonth} ${monDate.getUTCDate()} – ${sunDate.getUTCDate()}`
+        : `${startMonth} ${monDate.getUTCDate()} – ${endMonth} ${sunDate.getUTCDate()}`;
 
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(
-      (name, idx) => {
-        const d = new Date(monday);
-        d.setDate(monday.getDate() + idx);
-        const iso = getLocalDateISO(d);
+    const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const days = dayNames.map((name, idx) => {
+      const iso = addDaysISO(weekRange.start, idx);
+      const summary = calculateDailyTrackedSummary({
+        timeEntries,
+        activeTimer,
+        activeElapsedSeconds,
+        dateIso: iso,
+        timezone,
+      });
 
-        let seconds = timeEntries
-          .filter((e) => e.status === 'completed' && e.startedAt.startsWith(iso))
-          .reduce((sum, e) => sum + e.durationSeconds, 0);
+      return {
+        name,
+        iso,
+        seconds: summary.totalSeconds,
+        isToday: iso === todayIso,
+      };
+    });
 
-        if (iso === todayIso && activeElapsedSeconds > 0) {
-          seconds += activeElapsedSeconds;
-        }
-
-        return {
-          name,
-          iso,
-          seconds,
-          isToday: iso === todayIso,
-        };
-      }
-    );
-
-    const totalSec = days.reduce((sum, d) => sum + d.seconds, 0);
-    const maxSec = Math.max(...days.map((d) => d.seconds), 3600); // 1h scale baseline
+    const totalSec = days.reduce((sum, day) => sum + day.seconds, 0);
+    const maxSec = Math.max(...days.map((day) => day.seconds), 3600);
 
     return {
       weekDays: days,
@@ -178,11 +169,11 @@ export function DashboardPage() {
       weekDateRange: rangeText,
       maxDaySeconds: maxSec,
     };
-  }, [timeEntries, todayIso, activeElapsedSeconds]);
+  }, [todayIso, timeEntries, activeTimer, activeElapsedSeconds, timezone]);
 
-  // Handler for quick-add inline task
-  const handleQuickAdd = (title: string) => {
-    saveTask({
+  // Awaited quick-add preserving draft on error
+  const handleQuickAdd = async (title: string): Promise<boolean> => {
+    const created = await saveTask({
       title,
       description: '',
       projectId: null,
@@ -193,11 +184,11 @@ export function DashboardPage() {
       reminderOffsetMinutes: '',
       syncToGoogleCalendar: true,
     });
+    return created !== null;
   };
 
   return (
-    <div className="space-y-6 sm:space-y-7">
-      {/* A. Dashboard Header */}
+    <div className="space-y-5 sm:space-y-6">
       <DashboardHeader
         greeting={greeting}
         formattedDate={formattedDate}
@@ -206,11 +197,31 @@ export function DashboardPage() {
         onNewTask={() => openCreateTaskDrawer(todayIso)}
       />
 
-      {/* Main 2-Column Responsive Layout */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-        {/* Left Column (~60-65%): Active Task & Today's Tasks */}
-        <div className="space-y-6 lg:col-span-7 xl:col-span-7">
-          {/* C. Active Task / Live Focus Card */}
+      {/* Reading order: Today's work, Active/Idle session, Upcoming work, Compact progress summary */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+        <div className="space-y-5 lg:col-span-7">
+          <TodayTaskList
+            todayEntries={snapshot.todayEntries}
+            filteredEntries={filteredTodayEntries}
+            overdueEntries={filteredOverdueEntries}
+            projects={projects}
+            activeTimer={activeTimer}
+            statusFilter={statusFilter}
+            todoCount={snapshot.counts.todayTodo}
+            inProgressCount={snapshot.counts.todayInProgress}
+            completedCount={snapshot.counts.todayCompleted}
+            timeFormat={profile.timeFormat}
+            isLoading={isLoadingData}
+            dataError={dataError}
+            onRetry={refreshData}
+            onStatusFilterChange={setStatusFilter}
+            onToggleComplete={toggleTaskCompletion}
+            onStartTimer={startTaskTimer}
+            onPauseTimer={pauseActiveTimer}
+            onEditTask={openEditTaskDrawer}
+            onQuickAdd={handleQuickAdd}
+          />
+
           <ActiveTaskCard
             activeTimer={activeTimer}
             activeTask={activeTask}
@@ -222,41 +233,19 @@ export function DashboardPage() {
             onResume={resumeActiveTimer}
             onStop={stopAndSaveActiveTimer}
             onStartFocus={startTaskTimer}
-            onNewTask={() => openCreateTaskDrawer(todayIso)}
-          />
-
-          {/* E. Today's Tasks Card */}
-          <TodayTaskList
-            todayTasks={todayTasks}
-            filteredTasks={filteredTodayTasks}
-            projects={projects}
-            activeTimer={activeTimer}
-            statusFilter={statusFilter}
-            todoCount={todoCount}
-            inProgressCount={inProgressCount}
-            completedCount={completedTodayCount}
-            onStatusFilterChange={setStatusFilter}
-            onToggleComplete={toggleTaskCompletion}
-            onStartTimer={startTaskTimer}
-            onPauseTimer={pauseActiveTimer}
-            onEditTask={openEditTaskDrawer}
-            onQuickAdd={handleQuickAdd}
-            onOpenCreateDrawer={() => openCreateTaskDrawer(todayIso)}
           />
         </div>
 
-        {/* Right Column (~35-40%): Work Overview, Upcoming Tasks, Weekly Chart */}
-        <div className="space-y-6 lg:col-span-5 xl:col-span-5">
-          {/* D. Work Overview Card */}
-          <WorkOverview />
-
-          {/* F. Upcoming Tasks Card */}
+        <div className="space-y-5 lg:col-span-5">
           <UpcomingTasks
-            upcomingTasks={upcomingTasks}
+            upcomingEntries={upcomingPreview}
             todayIso={todayIso}
+            dateFormat={profile.dateFormat}
+            timeFormat={profile.timeFormat}
           />
 
-          {/* G. Weekly Work Overview Card */}
+          <WorkOverview />
+
           <WeeklyTimeOverview
             weekDays={weekDays}
             weekTotalSeconds={weekTotalSeconds}
