@@ -158,6 +158,7 @@ export function TaskFormModal() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const parentDialogRef = useRef<HTMLDivElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const keepEditingBtnRef = useRef<HTMLButtonElement>(null);
   const discardingParentRef = useRef(false);
 
@@ -276,6 +277,7 @@ export function TaskFormModal() {
     isOpen: taskDrawerOpen,
     onClose: handleSafeClose,
     containerRef: parentDialogRef,
+    initialFocusRef: titleInputRef,
     restoreFocusOnClose: true,
   });
 
@@ -455,6 +457,7 @@ export function TaskFormModal() {
               {/* Title */}
               <FieldWrapper id="task-modal-title-input" label="Task Title" required error={errors.title}>
                 <Input
+                  ref={titleInputRef}
                   id="task-modal-title-input"
                   name="title"
                   value={values.title}
@@ -465,7 +468,6 @@ export function TaskFormModal() {
                   placeholder="e.g., Deliver wireframes for client onboarding flow"
                   hasError={Boolean(errors.title)}
                   className="h-11 rounded-xl text-sm sm:text-base font-medium shadow-xs"
-                  autoFocus
                 />
               </FieldWrapper>
 

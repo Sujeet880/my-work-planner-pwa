@@ -53,7 +53,7 @@ export function ActiveTaskCard({
                 {isRunning
                   ? 'Live focus session (unsaved)'
                   : isPaused
-                    ? 'Focus paused'
+                    ? 'Focus paused (prior segment saved)'
                     : 'Recovering session'}
               </span>
             </div>

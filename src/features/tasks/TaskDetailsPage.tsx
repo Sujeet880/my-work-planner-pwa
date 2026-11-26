@@ -527,6 +527,7 @@ export function TaskDetailsPage() {
                 projectOwnerId={project.userId}
                 currentUserId={task.userId}
                 taskId={task.id}
+                taskTitle={task.title}
                 allowComments={project.clientAllowComments ?? true}
               />
             </section>

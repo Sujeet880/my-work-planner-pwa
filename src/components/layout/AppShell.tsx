@@ -194,8 +194,66 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      {/* Dynamic Profile Card at bottom */}
-      <div className="pt-4">
+      {/* Desktop Persistent Active Timer Card + Dynamic Profile Card at bottom */}
+      <div className="pt-4 space-y-3">
+        {activeTimer && activeTask && !onNavigate && (
+          <div className="hidden lg:block rounded-2xl border border-[#2F65F6]/25 bg-[#EDF2FE]/70 p-3 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    activeTimer.status === 'running' ? 'bg-[#2F65F6] animate-pulse' : 'bg-[#B7791F]'
+                  }`}
+                />
+                <span className="text-[11px] font-semibold text-[#2F65F6] truncate">
+                  {activeTimer.status === 'running' ? 'Running timer' : 'Paused timer'}
+                </span>
+              </div>
+              <span className="text-xs font-bold text-[#1A1F2C] tabular-nums-strict whitespace-nowrap">
+                {formatClockHHMMSS(activeElapsedSeconds)}
+              </span>
+            </div>
+            <Link
+              to={`/tasks/${activeTask.id}`}
+              className="mt-1 block truncate text-xs font-bold text-[#1A1F2C] hover:text-[#2F65F6]"
+            >
+              {activeTask.title}
+            </Link>
+            <div className="mt-2.5 flex items-center gap-1.5">
+              {activeTimer.status === 'running' ? (
+                <button
+                  type="button"
+                  onClick={pauseActiveTimer}
+                  aria-label="Pause sidebar timer"
+                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[#E4E7EC] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#1A1F2C] hover:bg-[#F8FAFD] cursor-pointer"
+                >
+                  <Pause className="h-3 w-3" />
+                  <span>Pause</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={resumeActiveTimer}
+                  aria-label="Resume sidebar timer"
+                  className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-[#2F65F6] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#2554DB] cursor-pointer"
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  <span>Resume</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={stopAndSaveActiveTimer}
+                aria-label="Stop and save sidebar timer"
+                className="flex items-center justify-center gap-1 rounded-lg border border-[#F5C2C7] bg-[#FCE8E9] px-2.5 py-1.5 text-[11px] font-semibold text-[#C2414B] hover:bg-[#F8D7DA] cursor-pointer"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span>Stop</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         <Link
           to="/settings"
           onClick={onNavigate}

@@ -277,7 +277,11 @@ export function ProjectDiscussionsView({
             <div className="flex items-center gap-2 font-semibold text-[#1A1F2C]">
               <MessageSquareQuote className="h-4 w-4 text-[#2F65F6]" />
               <span>
-                {isTaskDiscussion ? `Reply in ${activeTaskTitle}` : 'Post in project discussion'}
+                {isTaskDiscussion
+                  ? activeTaskTitle
+                    ? `Reply in ${activeTaskTitle}`
+                    : 'Reply in task discussion'
+                  : 'Post in project discussion'}
               </span>
             </div>
             <span className="text-[11px] text-[#98A2B3]">Press Enter to send, Shift+Enter for new line</span>
@@ -290,7 +294,9 @@ export function ProjectDiscussionsView({
             onKeyDown={handleKeyDown}
             placeholder={
               isTaskDiscussion
-                ? `Write a message about "${activeTaskTitle}"...`
+                ? activeTaskTitle
+                  ? `Write a message about "${activeTaskTitle}"...`
+                  : 'Write a message about this task...'
                 : 'Type your message, milestone feedback, or question for the project...'
             }
             required

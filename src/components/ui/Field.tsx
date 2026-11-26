@@ -44,16 +44,21 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
   hasError?: boolean;
 }
 
-export function Input({ hasError, className = '', ...props }: InputProps) {
-  return (
-    <input
-      className={`h-10 ${baseInputClasses} ${
-        hasError ? 'border-[#E03137] ring-1 ring-[#E03137]' : 'border-[#E9ECF5]'
-      } ${className}`}
-      {...props}
-    />
-  );
-}
+export const Input = React.forwardRef<HTMLInputElement, InputProps>(
+  ({ hasError, className = '', ...props }, ref) => {
+    return (
+      <input
+        ref={ref}
+        className={`h-10 ${baseInputClasses} ${
+          hasError ? 'border-[#E03137] ring-1 ring-[#E03137]' : 'border-[#E9ECF5]'
+        } ${className}`}
+        {...props}
+      />
+    );
+  }
+);
+
+Input.displayName = 'Input';
 
 export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   hasError?: boolean;

@@ -301,7 +301,6 @@ export function ProjectsPage() {
               }}
               placeholder="e.g., Raasta"
               hasError={Boolean(nameError)}
-              autoFocus
             />
           </FieldWrapper>
 
