@@ -1,8 +1,9 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { Layers, X } from 'lucide-react';
 import type { Task, Project } from '../../types/models';
 import { ProjectDiscussionsView } from './ProjectDiscussionsView';
 import { PriorityBadge, StatusBadge } from '../ui/Badges';
+import { useDialogAccessibility } from '../../lib/dialogStack';
 
 interface TaskDiscussionModalProps {
   isOpen: boolean;
@@ -19,32 +20,14 @@ export function TaskDiscussionModal({
   project,
   currentUserId,
 }: TaskDiscussionModalProps) {
-  // Handle Escape key
-  useEffect(() => {
-    if (!isOpen) return;
+  const modalCardRef = useRef<HTMLDivElement>(null);
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
-
-  // Prevent background page scrolling while modal is open
-  useEffect(() => {
-    if (!isOpen) return;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = originalOverflow;
-    };
-  }, [isOpen]);
+  useDialogAccessibility({
+    isOpen: Boolean(isOpen && task && project),
+    onClose,
+    containerRef: modalCardRef,
+    restoreFocusOnClose: true,
+  });
 
   if (!isOpen || !task || !project) return null;
 
@@ -63,7 +46,11 @@ export function TaskDiscussionModal({
       />
 
       {/* Modal Surface */}
-      <div className="relative w-full max-w-2xl max-h-[90vh] flex flex-col rounded-[24px] border border-white/80 bg-white shadow-[0_25px_60px_rgba(25,45,100,0.12)] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div
+        ref={modalCardRef}
+        tabIndex={-1}
+        className="relative w-full max-w-2xl max-h-[90vh] flex flex-col rounded-[24px] border border-white/80 bg-white shadow-[0_25px_60px_rgba(25,45,100,0.12)] overflow-hidden animate-in fade-in zoom-in-95 duration-200 focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#E9ECF5] px-6 py-4 bg-[#F8FAFD]/70">
           <div className="flex items-center gap-3 min-w-0">

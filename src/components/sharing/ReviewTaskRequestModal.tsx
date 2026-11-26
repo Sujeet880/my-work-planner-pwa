@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Calendar,
@@ -15,6 +15,7 @@ import type { ProjectTaskRequest } from '../../types/sharing';
 import { discussionService } from '../../services/discussionService';
 import { PriorityBadge } from '../ui/Badges';
 import { Button } from '../ui/Button';
+import { useDialogAccessibility } from '../../lib/dialogStack';
 
 interface ReviewTaskRequestModalProps {
   isOpen: boolean;
@@ -29,22 +30,14 @@ export function ReviewTaskRequestModal({
   request,
   onRequestUpdated,
 }: ReviewTaskRequestModalProps) {
-  // Handle Escape key
-  useEffect(() => {
-    if (!isOpen) return;
+  const modalCardRef = useRef<HTMLDivElement>(null);
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+  useDialogAccessibility({
+    isOpen: Boolean(isOpen && request),
+    onClose,
+    containerRef: modalCardRef,
+    restoreFocusOnClose: true,
+  });
 
   // Lock body scroll while open
   useEffect(() => {
@@ -142,7 +135,11 @@ export function ReviewTaskRequestModal({
       />
 
       {/* Modal Surface */}
-      <div className="relative w-full max-w-xl rounded-[24px] border border-white/80 bg-white p-6 sm:p-8 shadow-[0_25px_60px_rgba(25,45,100,0.12)] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div
+        ref={modalCardRef}
+        tabIndex={-1}
+        className="relative w-full max-w-xl rounded-[24px] border border-white/80 bg-white p-6 sm:p-8 shadow-[0_25px_60px_rgba(25,45,100,0.12)] overflow-hidden animate-in fade-in zoom-in-95 duration-200 focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-start justify-between border-b border-[#E9ECF5] pb-4">
           <div>

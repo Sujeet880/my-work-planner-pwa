@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
@@ -22,9 +22,9 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkspace } from '../../context/WorkspaceContext';
-import { discussionService } from '../../services/discussionService';
 import { getWorkspaceTodayISO } from '../../services/dailyPlanning';
 import { formatClockHHMMSS } from '../../lib/timeMath';
+import { useDialogAccessibility } from '../../lib/dialogStack';
 import { OfflineIndicator } from '../pwa/OfflineIndicator';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { TaskFormModal } from '../tasks/TaskFormModal';
@@ -60,6 +60,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     activeTimer,
     activeTask,
     activeElapsedSeconds,
+    unreadClientActivityCount,
     pauseActiveTimer,
     resumeActiveTimer,
     stopAndSaveActiveTimer,
@@ -77,29 +78,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const userInitial = (userDisplayName || 'W')[0].toUpperCase();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [inboxUnreadCount, setInboxUnreadCount] = useState(0);
+  const mobileDrawerRef = useRef<HTMLDivElement>(null);
+  const inboxUnreadCount = unreadClientActivityCount;
   const location = useLocation();
 
-  useEffect(() => {
-    let isMounted = true;
-    const fetchUnread = async () => {
-      try {
-        const res = await discussionService.getUnreadNotificationCount();
-        if (isMounted && res.data !== null) {
-          setInboxUnreadCount(res.data);
-        }
-      } catch {
-        // Safe silent catch
-      }
-    };
-
-    fetchUnread();
-    const interval = setInterval(fetchUnread, 30000);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-  }, [user?.id]);
+  useDialogAccessibility({
+    isOpen: mobileMenuOpen,
+    onClose: () => setMobileMenuOpen(false),
+    containerRef: mobileDrawerRef,
+    restoreFocusOnClose: true,
+  });
 
   const todayIso = getWorkspaceTodayISO(profile.timezone);
 
@@ -257,14 +245,65 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => openCreateTaskDrawer(todayIso)}
-          className="flex items-center gap-1.5 rounded-full bg-[#2F65F6] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm active:scale-95 cursor-pointer"
-        >
-          <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-          <span>New task</span>
-        </button>
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          {/* Tablet Persistent Active Timer Pill (768px - 1023px across all owner routes) */}
+          {activeTimer && activeTask && (
+            <div className="hidden md:flex lg:hidden items-center gap-2 rounded-full border border-[#2F65F6]/25 bg-[#EDF2FE]/80 pl-3 pr-1.5 py-1">
+              <Link
+                to={`/tasks/${activeTask.id}`}
+                className="flex items-center gap-1.5 min-w-0 max-w-[160px]"
+              >
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    activeTimer.status === 'running' ? 'bg-[#2F65F6] animate-pulse' : 'bg-[#B7791F]'
+                  }`}
+                />
+                <span className="truncate text-xs font-semibold text-[#1A1F2C]">
+                  {activeTask.title}
+                </span>
+              </Link>
+              <span className="text-xs font-bold text-[#2F65F6] tabular-nums-strict whitespace-nowrap">
+                {formatClockHHMMSS(activeElapsedSeconds)}
+              </span>
+              {activeTimer.status === 'running' ? (
+                <button
+                  type="button"
+                  onClick={pauseActiveTimer}
+                  aria-label="Pause active timer"
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#1A1F2C] border border-[#E4E7EC] cursor-pointer"
+                >
+                  <Pause className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={resumeActiveTimer}
+                  aria-label="Resume active timer"
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2F65F6] text-white cursor-pointer"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={stopAndSaveActiveTimer}
+                aria-label="Stop and save active timer"
+                className="flex h-7 w-7 items-center justify-center rounded-full bg-[#FCE8E9] text-[#C2414B] border border-[#F5C2C7] cursor-pointer"
+              >
+                <Square className="h-3 w-3 fill-current" />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => openCreateTaskDrawer(todayIso)}
+            className="flex items-center gap-1.5 rounded-full bg-[#2F65F6] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm active:scale-95 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+            <span>New task</span>
+          </button>
+        </div>
       </header>
 
       {/* Mobile Slide-over Sidebar Drawer */}
@@ -277,7 +316,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
-            className="relative flex h-full w-[264px] max-w-[82vw] flex-col bg-white/95 p-4 shadow-[0_16px_36px_rgba(16,24,40,0.14)] backdrop-blur-xl"
+            ref={mobileDrawerRef}
+            tabIndex={-1}
+            className="relative flex h-full w-[264px] max-w-[82vw] flex-col bg-white/95 p-4 shadow-[0_16px_36px_rgba(16,24,40,0.14)] backdrop-blur-xl focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             <button

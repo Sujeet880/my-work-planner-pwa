@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { AlertCircle, Calendar, CheckCircle2, FileQuestion, PlusCircle, X } from 'lucide-react';
 import { discussionService } from '../../services/discussionService';
 import type { TaskRequestPriority } from '../../types/sharing';
 import { Button } from '../ui/Button';
+import { useDialogAccessibility } from '../../lib/dialogStack';
 
 interface RequestTaskModalProps {
   isOpen: boolean;
@@ -58,32 +59,14 @@ export function RequestTaskModal({
     }
   };
 
-  // Handle Escape key
-  useEffect(() => {
-    if (!isOpen) return;
+  const modalCardRef = useRef<HTMLDivElement>(null);
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        handleAttemptClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, hasUnsavedChanges, submitting, success]);
-
-  // Lock body scroll while modal is open
-  useEffect(() => {
-    if (!isOpen) return;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = originalOverflow;
-    };
-  }, [isOpen]);
+  useDialogAccessibility({
+    isOpen,
+    onClose: handleAttemptClose,
+    containerRef: modalCardRef,
+    restoreFocusOnClose: true,
+  });
 
   if (!isOpen) return null;
 
@@ -144,7 +127,11 @@ export function RequestTaskModal({
       />
 
       {/* Modal Card */}
-      <div className="relative w-full max-w-lg max-h-[90vh] flex flex-col rounded-[24px] border border-white/80 bg-white shadow-[0_25px_60px_rgba(25,45,100,0.12)] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div
+        ref={modalCardRef}
+        tabIndex={-1}
+        className="relative w-full max-w-lg max-h-[90vh] flex flex-col rounded-[24px] border border-white/80 bg-white shadow-[0_25px_60px_rgba(25,45,100,0.12)] overflow-hidden animate-in fade-in zoom-in-95 duration-200 focus:outline-none"
+      >
         <div className="flex items-start justify-between border-b border-[#E9ECF5] p-6 pb-4 shrink-0 bg-white">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EDF2FE] text-[#2F65F6]">

@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { useDialogAccessibility } from '../../lib/dialogStack';
+import { Modal } from '../ui/Modal';
 import { getLocalDateISO, validateTaskInput, type ValidationErrors } from '../../lib/timeMath';
 import {
   calculateWorkingDays,
@@ -41,7 +43,7 @@ function buildInitialValues(
   editingTask: ReturnType<typeof useWorkspace>['editingTask'],
   defaultDate: string | null,
   defaultReminderOffset: number = 15,
-  defaultCalendarSyncEnabled: boolean = true
+  defaultCalendarSyncEnabled: boolean = false
 ): { formValues: TaskFormExtendedValues; isCustom: boolean; customOffset: string } {
   if (editingTask) {
     const rawOffset =
@@ -79,7 +81,7 @@ function buildInitialValues(
           : '',
         reminderOffsetMinutes: rawOffset,
         reminderCustomTime: '09:00',
-        syncToGoogleCalendar: editingTask.syncToGoogleCalendar ?? Boolean(editingTask.scheduledDate),
+        syncToGoogleCalendar: Boolean(editingTask.syncToGoogleCalendar),
         clientVisible: (editingTask as any).clientVisible ?? false,
       },
       isCustom,
@@ -123,13 +125,16 @@ export function TaskFormModal() {
     closeTaskDrawer,
     projects,
     profile,
+    calendarConnection,
     saveTask,
     requestDeleteTask,
     tasks,
     calendarBlocks,
   } = useWorkspace();
 
-  const defaultCalendarSync = profile?.defaultCalendarSyncEnabled ?? true;
+  const defaultCalendarSync = Boolean(
+    calendarConnection.isConnected && profile?.defaultCalendarSyncEnabled
+  );
 
   const [initialData, setInitialData] = useState(() =>
     buildInitialValues(
@@ -152,6 +157,9 @@ export function TaskFormModal() {
   >({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const parentDialogRef = useRef<HTMLDivElement>(null);
+  const keepEditingBtnRef = useRef<HTMLButtonElement>(null);
+  const discardingParentRef = useRef(false);
 
   // Sync state whenever modal opens or editingTask changes
   useEffect(() => {
@@ -254,36 +262,27 @@ export function TaskFormModal() {
     editingTask?.id,
   ]);
 
-  // Escape key handling
-  useEffect(() => {
-    if (!taskDrawerOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (showDiscardConfirm) {
-          setShowDiscardConfirm(false);
-        } else if (isDirty) {
-          setShowDiscardConfirm(true);
-        } else {
-          closeTaskDrawer();
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [taskDrawerOpen, isDirty, showDiscardConfirm, closeTaskDrawer]);
-
-  if (!taskDrawerOpen) return null;
-
-  const activeProjects = projects.filter((p) => !p.isArchived);
-  const selectedProject = projects.find((p) => p.id === values.projectId);
-
   const handleSafeClose = () => {
     if (isDirty) {
+      discardingParentRef.current = false;
       setShowDiscardConfirm(true);
     } else {
       closeTaskDrawer();
     }
   };
+
+  // Stacked WAI-ARIA dialog accessibility for parent TaskFormModal (C04)
+  useDialogAccessibility({
+    isOpen: taskDrawerOpen,
+    onClose: handleSafeClose,
+    containerRef: parentDialogRef,
+    restoreFocusOnClose: true,
+  });
+
+  if (!taskDrawerOpen) return null;
+
+  const activeProjects = projects.filter((p) => !p.isArchived);
+  const selectedProject = projects.find((p) => p.id === values.projectId);
 
   const handleReminderSelectChange = (val: string) => {
     if (val === 'custom') {
@@ -410,7 +409,9 @@ export function TaskFormModal() {
       onClick={handleSafeClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[90vh] sm:max-h-[85vh] rounded-[24px] border border-white/80 bg-white/95 shadow-[0_24px_60px_rgba(25,45,100,0.18)] backdrop-blur-xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 max-sm:h-full max-sm:max-h-none max-sm:rounded-2xl"
+        ref={parentDialogRef}
+        tabIndex={-1}
+        className="w-full max-w-2xl max-h-[90vh] sm:max-h-[85vh] rounded-[24px] border border-white/80 bg-white/95 shadow-[0_24px_60px_rgba(25,45,100,0.18)] backdrop-blur-xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 max-sm:h-full max-sm:max-h-none max-sm:rounded-2xl focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Sticky Header */}
@@ -1077,25 +1078,67 @@ export function TaskFormModal() {
                 </div>
               </div>
 
-              {/* Google Calendar Sync */}
-              <div className="flex items-center justify-between rounded-xl border border-[#EDF2FE] bg-[#F8FAFD] p-3.5">
-                <div className="space-y-0.5 pr-2">
-                  <label htmlFor="task-modal-sync-calendar" className="text-xs font-semibold text-[#1A1C20] cursor-pointer block">
-                    Sync to Google Calendar
-                  </label>
+              {/* Google Calendar Sync (C02 accurate capability & sync state disclosure) */}
+              <div className="flex items-start justify-between gap-3 rounded-xl border border-[#EDF2FE] bg-[#F8FAFD] p-3.5">
+                <div className="space-y-1 pr-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <label htmlFor="task-modal-sync-calendar" className="text-xs font-semibold text-[#1A1C20] cursor-pointer">
+                      Sync to Google Calendar
+                    </label>
+                    <span
+                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        calendarConnection.status === 'needs_reauth' || calendarConnection.status === 'error'
+                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                          : calendarConnection.isConnected
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-slate-100 text-[#667085] border border-[#E4E7EC]'
+                      }`}
+                    >
+                      {calendarConnection.status === 'needs_reauth'
+                        ? 'Needs reconnect'
+                        : calendarConnection.status === 'error'
+                        ? 'Sync issue'
+                        : calendarConnection.isConnected
+                        ? 'Connected'
+                        : 'Not connected'}
+                    </span>
+                    {editingTask?.syncToGoogleCalendar && editingTask.calendarSyncStatus && editingTask.calendarSyncStatus !== 'not_synced' && (
+                      <span
+                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          editingTask.calendarSyncStatus === 'failed'
+                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                            : editingTask.calendarSyncStatus === 'pending'
+                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                            : 'bg-[#EDF2FE] text-[#2F65F6] border border-[#2F65F6]/20'
+                        }`}
+                      >
+                        {editingTask.calendarSyncStatus === 'failed'
+                          ? 'Sync failed'
+                          : editingTask.calendarSyncStatus === 'pending'
+                          ? 'Pending sync'
+                          : 'Synced'}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-[#7E8B9B]">
                     {isInboxTask
-                      ? 'Only scheduled tasks can sync to Google Calendar.'
-                      : 'Automatically creates or updates calendar event via one-way sync.'}
+                      ? 'Unscheduled tasks cannot sync to Google Calendar.'
+                      : !calendarConnection.isConnected
+                      ? 'Connect Google Calendar in Settings → Google Calendar to sync scheduled tasks.'
+                      : values.isMultiDay
+                      ? 'Syncs allocated multi-day calendar blocks one-way to your connected Google Calendar.'
+                      : values.scheduledStartTime
+                      ? `Syncs as a timed event (${values.scheduledStartTime}) to ${calendarConnection.accountEmail || 'Google Calendar'}.`
+                      : `Syncs as an All-day event (no specific start time set) to ${calendarConnection.accountEmail || 'Google Calendar'}.`}
                   </p>
                 </div>
                 <input
                   id="task-modal-sync-calendar"
                   type="checkbox"
-                  disabled={isInboxTask}
+                  disabled={isInboxTask || (!calendarConnection.isConnected && !values.syncToGoogleCalendar)}
                   checked={!isInboxTask && values.syncToGoogleCalendar}
                   onChange={(e) => setValues((v) => ({ ...v, syncToGoogleCalendar: e.target.checked }))}
-                  className="h-4 w-4 rounded border-gray-300 text-[#2F65F6] focus:ring-[#2F65F6] cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300 text-[#2F65F6] focus:ring-[#2F65F6] cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
                 />
               </div>
 
@@ -1155,47 +1198,51 @@ export function TaskFormModal() {
         </div>
       </div>
 
-      {/* Discard Confirmation Dialog */}
-      {showDiscardConfirm && (
-        <div
-          className="fixed inset-0 z-60 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="w-full max-w-sm rounded-2xl border border-white/80 bg-white p-6 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-50 text-amber-600">
-                <AlertTriangle className="h-5 w-5" />
-              </span>
-              <div>
-                <h3 className="text-base font-bold text-[#1A1F2C]">Discard Changes?</h3>
-                <p className="text-xs text-[#7E8B9B] mt-0.5">
-                  You have unsaved changes that will be lost if you close now.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-6 flex items-center justify-end gap-2.5">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setShowDiscardConfirm(false)}
-              >
-                Keep Editing
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => {
-                  setShowDiscardConfirm(false);
-                  closeTaskDrawer();
-                }}
-              >
-                Discard & Close
-              </Button>
-            </div>
+      {/* Stacked Nested Discard Confirmation Dialog (C04) */}
+      <Modal
+        open={showDiscardConfirm}
+        onClose={() => {
+          discardingParentRef.current = false;
+          setShowDiscardConfirm(false);
+        }}
+        title="Discard Changes?"
+        description="You have unsaved changes that will be lost if you close now."
+        maxWidthClass="max-w-sm"
+        zIndexClass="z-[60]"
+        initialFocusRef={keepEditingBtnRef}
+        restoreFocusOnClose={!discardingParentRef.current}
+        footer={
+          <div className="flex w-full items-center justify-end gap-2.5">
+            <Button
+              ref={keepEditingBtnRef}
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                discardingParentRef.current = false;
+                setShowDiscardConfirm(false);
+              }}
+            >
+              Keep Editing
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                discardingParentRef.current = true;
+                setShowDiscardConfirm(false);
+                closeTaskDrawer();
+              }}
+            >
+              Discard &amp; Close
+            </Button>
           </div>
+        }
+      >
+        <div className="flex items-center gap-3 rounded-xl border border-amber-100 bg-amber-50/70 p-3.5 text-xs text-amber-900">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+          <span>Your unsaved edits will be discarded. Select Keep Editing to continue working on this task.</span>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

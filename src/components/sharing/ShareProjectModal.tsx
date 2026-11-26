@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -26,6 +26,7 @@ import {
   MembershipStatusBadge,
 } from '../ui/Badges';
 import { Button } from '../ui/Button';
+import { useDialogAccessibility } from '../../lib/dialogStack';
 
 interface ShareProjectModalProps {
   isOpen: boolean;
@@ -94,6 +95,14 @@ export function ShareProjectModal({
 
   const activeClients = members.filter((m) => m.membershipStatus === 'accepted');
   const pendingInvitations = invitations.filter((i) => !i.acceptedAt && !i.revokedAt);
+  const modalCardRef = useRef<HTMLDivElement>(null);
+
+  useDialogAccessibility({
+    isOpen,
+    onClose,
+    containerRef: modalCardRef,
+    restoreFocusOnClose: true,
+  });
 
   useEffect(() => {
     if (isOpen) {
@@ -326,7 +335,11 @@ export function ShareProjectModal({
       />
 
       {/* Modal Dialog Card */}
-      <div className="relative flex max-h-[85vh] w-full max-w-2xl flex-col rounded-[24px] border border-[#E9ECF5] bg-white shadow-[0_25px_60px_rgba(25,45,100,0.18)] z-10 overflow-hidden">
+      <div
+        ref={modalCardRef}
+        tabIndex={-1}
+        className="relative flex max-h-[85vh] w-full max-w-2xl flex-col rounded-[24px] border border-[#E9ECF5] bg-white shadow-[0_25px_60px_rgba(25,45,100,0.18)] z-10 overflow-hidden focus:outline-none"
+      >
         {/* Sticky Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-[#E9ECF5] bg-gradient-to-b from-white to-[#F8FAFD] px-6 py-4">
           <div className="flex items-center gap-3">
