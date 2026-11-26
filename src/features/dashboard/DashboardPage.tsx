@@ -19,6 +19,8 @@ import { WeeklyTimeOverview } from './components/WeeklyTimeOverview';
 export function DashboardPage() {
   const {
     profile,
+    calendarConnection,
+    unreadClientActivityCount,
     tasks,
     calendarBlocks,
     projects,
@@ -171,7 +173,7 @@ export function DashboardPage() {
     };
   }, [todayIso, timeEntries, activeTimer, activeElapsedSeconds, timezone]);
 
-  // Awaited quick-add preserving draft on error
+  // Awaited quick-add preserving draft on error; respects calendar connection + user preference
   const handleQuickAdd = async (title: string): Promise<boolean> => {
     const created = await saveTask({
       title,
@@ -182,7 +184,9 @@ export function DashboardPage() {
       scheduledStartTime: '',
       plannedDurationMinutes: '',
       reminderOffsetMinutes: '',
-      syncToGoogleCalendar: true,
+      syncToGoogleCalendar: Boolean(
+        calendarConnection.isConnected && profile.defaultCalendarSyncEnabled
+      ),
     });
     return created !== null;
   };
@@ -195,11 +199,12 @@ export function DashboardPage() {
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onNewTask={() => openCreateTaskDrawer(todayIso)}
+        unreadNotificationCount={unreadClientActivityCount}
       />
 
       {/* Reading order: Today's work, Active/Idle session, Upcoming work, Compact progress summary */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-        <div className="space-y-5 lg:col-span-7">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 xl:items-start">
+        <div className="space-y-5 xl:col-span-7">
           <TodayTaskList
             todayEntries={snapshot.todayEntries}
             filteredEntries={filteredTodayEntries}
@@ -213,6 +218,8 @@ export function DashboardPage() {
             timeFormat={profile.timeFormat}
             isLoading={isLoadingData}
             dataError={dataError}
+            searchQuery={searchQuery}
+            onClearSearch={() => setSearchQuery('')}
             onRetry={refreshData}
             onStatusFilterChange={setStatusFilter}
             onToggleComplete={toggleTaskCompletion}
@@ -236,7 +243,7 @@ export function DashboardPage() {
           />
         </div>
 
-        <div className="space-y-5 lg:col-span-5">
+        <div className="space-y-5 xl:col-span-5">
           <UpcomingTasks
             upcomingEntries={upcomingPreview}
             todayIso={todayIso}

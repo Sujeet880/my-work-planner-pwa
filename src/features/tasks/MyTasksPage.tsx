@@ -24,6 +24,7 @@ import {
 } from '../../services/dailyPlanning';
 import type { TaskPriority, TaskViewTab } from '../../types/models';
 import { TaskRow } from '../../components/tasks/TaskRow';
+import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Select } from '../../components/ui/Field';
 
@@ -32,6 +33,7 @@ const VALID_TABS: TaskViewTab[] = ['today', 'upcoming', 'inbox', 'all', 'complet
 export function MyTasksPage() {
   const {
     profile,
+    calendarConnection,
     tasks,
     calendarBlocks,
     projects,
@@ -205,7 +207,11 @@ export function MyTasksPage() {
         scheduledStartTime: '',
         plannedDurationMinutes: '',
         reminderOffsetMinutes: '',
-        syncToGoogleCalendar: !toUnscheduled,
+        syncToGoogleCalendar: Boolean(
+          !toUnscheduled &&
+            calendarConnection.isConnected &&
+            profile.defaultCalendarSyncEnabled
+        ),
       });
 
       if (created) {
@@ -427,8 +433,8 @@ export function MyTasksPage() {
 
       {/* ======================= TAB: TODAY ======================= */}
       {activeTab === 'today' && !(isLoadingData && tasks.length === 0) && (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-          <div className="space-y-5 lg:col-span-8">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 xl:items-start">
+          <div className="space-y-5 xl:col-span-8">
             <section className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#F0F3F9] pb-4">
                 <div className="flex items-center gap-2.5">
@@ -503,14 +509,37 @@ export function MyTasksPage() {
                 <EmptyState
                   icon={<CheckCircle2 className="h-6 w-6 text-[#16845B]" aria-hidden="true" />}
                   title={
-                    todayTotal === 0
+                    searchQuery.trim()
+                      ? 'No results for this search'
+                      : hasActiveFilters
+                      ? 'No tasks match these filters'
+                      : todayTotal === 0
                       ? 'No tasks scheduled for today'
                       : 'No matching tasks'
                   }
                   description={
-                    todayTotal === 0
+                    searchQuery.trim()
+                      ? 'Try a different keyword or clear your search.'
+                      : hasActiveFilters
+                      ? 'Adjust your project or priority filters to see tasks.'
+                      : todayTotal === 0
                       ? 'Use the quick-add field above to plan work for today.'
-                      : 'Try resetting your filters or selecting another status.'
+                      : 'Try selecting another status filter above.'
+                  }
+                  action={
+                    searchQuery.trim() ? (
+                      <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
+                        Clear search
+                      </Button>
+                    ) : hasActiveFilters ? (
+                      <Button variant="secondary" size="sm" onClick={resetFilters}>
+                        Reset filters
+                      </Button>
+                    ) : todaySubFilter !== 'all' ? (
+                      <Button variant="secondary" size="sm" onClick={() => setTodaySubFilter('all')}>
+                        Show all today
+                      </Button>
+                    ) : undefined
                   }
                 />
               ) : (
@@ -571,7 +600,7 @@ export function MyTasksPage() {
           </div>
 
           {/* Side Column: Compact Today Progress Summary */}
-          <div className="space-y-5 lg:col-span-4">
+          <div className="space-y-5 xl:col-span-4">
             <div className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
               <h3 className="text-base font-bold text-[#1A1F2C]">Daily Overview</h3>
               <div className="mt-4 flex items-center justify-between gap-4">
@@ -654,16 +683,38 @@ export function MyTasksPage() {
             <div className="rounded-2xl border border-[#E4E7EC] bg-white p-8 shadow-xs">
               <EmptyState
                 icon={<Calendar className="h-6 w-6 text-[#2F65F6]" aria-hidden="true" />}
-                title="No upcoming scheduled tasks"
-                description="Schedule tasks for future dates to plan upcoming work."
+                title={
+                  searchQuery.trim()
+                    ? 'No results for this search'
+                    : hasActiveFilters
+                    ? 'No upcoming tasks match these filters'
+                    : 'No upcoming scheduled tasks'
+                }
+                description={
+                  searchQuery.trim()
+                    ? 'Try a different keyword or clear your search.'
+                    : hasActiveFilters
+                    ? 'Reset project or priority filters to view upcoming tasks.'
+                    : 'Schedule tasks for future dates to plan upcoming work.'
+                }
                 action={
-                  <button
-                    type="button"
-                    onClick={() => openCreateTaskDrawer(tomorrowIso)}
-                    className="rounded-full bg-[#2F65F6] px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#2554DB] cursor-pointer"
-                  >
-                    Schedule a Future Task
-                  </button>
+                  searchQuery.trim() ? (
+                    <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
+                      Clear search
+                    </Button>
+                  ) : hasActiveFilters ? (
+                    <Button variant="secondary" size="sm" onClick={resetFilters}>
+                      Reset filters
+                    </Button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openCreateTaskDrawer(tomorrowIso)}
+                      className="rounded-full bg-[#2F65F6] px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#2554DB] cursor-pointer"
+                    >
+                      Schedule a Future Task
+                    </button>
+                  )
                 }
               />
             </div>
@@ -782,8 +833,31 @@ export function MyTasksPage() {
             <div className="rounded-2xl border border-[#E4E7EC] bg-white p-8 shadow-xs">
               <EmptyState
                 icon={<Inbox className="h-6 w-6 text-[#2F65F6]" aria-hidden="true" />}
-                title="No unscheduled tasks"
-                description="All captured tasks have been scheduled or completed."
+                title={
+                  searchQuery.trim()
+                    ? 'No results for this search'
+                    : hasActiveFilters
+                    ? 'No unscheduled tasks match these filters'
+                    : 'No unscheduled tasks'
+                }
+                description={
+                  searchQuery.trim()
+                    ? 'Try a different keyword or clear your search.'
+                    : hasActiveFilters
+                    ? 'Reset project or priority filters to view unscheduled tasks.'
+                    : 'All captured tasks have been scheduled or completed.'
+                }
+                action={
+                  searchQuery.trim() ? (
+                    <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
+                      Clear search
+                    </Button>
+                  ) : hasActiveFilters ? (
+                    <Button variant="secondary" size="sm" onClick={resetFilters}>
+                      Reset filters
+                    </Button>
+                  ) : undefined
+                }
               />
             </div>
           ) : (
@@ -840,11 +914,30 @@ export function MyTasksPage() {
             <div className="rounded-2xl border border-[#E4E7EC] bg-white p-8 shadow-xs">
               <EmptyState
                 icon={<CheckCircle2 className="h-6 w-6 text-[#16845B]" aria-hidden="true" />}
-                title="No open tasks"
+                title={
+                  searchQuery.trim()
+                    ? 'No results for this search'
+                    : hasActiveFilters
+                    ? 'No open tasks match these filters'
+                    : 'No open tasks'
+                }
                 description={
-                  hasActiveFilters
-                    ? 'No open tasks match your active search or filters.'
+                  searchQuery.trim()
+                    ? 'Try a different keyword or clear your search.'
+                    : hasActiveFilters
+                    ? 'Reset project or priority filters to view open tasks.'
                     : 'All tasks are currently completed or archived.'
+                }
+                action={
+                  searchQuery.trim() ? (
+                    <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
+                      Clear search
+                    </Button>
+                  ) : hasActiveFilters ? (
+                    <Button variant="secondary" size="sm" onClick={resetFilters}>
+                      Reset filters
+                    </Button>
+                  ) : undefined
                 }
               />
             </div>
@@ -902,8 +995,31 @@ export function MyTasksPage() {
           {filteredFlatTasks.length === 0 ? (
             <EmptyState
               icon={<CheckCircle2 className="h-6 w-6 text-[#16845B]" aria-hidden="true" />}
-              title="No completed tasks found"
-              description="Completed tasks will appear here for historical review."
+              title={
+                searchQuery.trim()
+                  ? 'No results for this search'
+                  : hasActiveFilters
+                  ? 'No completed tasks match these filters'
+                  : 'No completed tasks found'
+              }
+              description={
+                searchQuery.trim()
+                  ? 'Try a different keyword or clear your search.'
+                  : hasActiveFilters
+                  ? 'Reset project or priority filters to see completed work.'
+                  : 'Completed tasks will appear here for historical review.'
+              }
+              action={
+                searchQuery.trim() ? (
+                  <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
+                    Clear search
+                  </Button>
+                ) : hasActiveFilters ? (
+                  <Button variant="secondary" size="sm" onClick={resetFilters}>
+                    Reset filters
+                  </Button>
+                ) : undefined
+              }
             />
           ) : (
             <div className="space-y-3">
@@ -934,8 +1050,31 @@ export function MyTasksPage() {
           {filteredFlatTasks.length === 0 ? (
             <EmptyState
               icon={<Archive className="h-6 w-6 text-amber-600" aria-hidden="true" />}
-              title="No archived tasks"
-              description="Archived tasks appear here with their historical work sessions preserved."
+              title={
+                searchQuery.trim()
+                  ? 'No results for this search'
+                  : hasActiveFilters
+                  ? 'No archived tasks match these filters'
+                  : 'No archived tasks'
+              }
+              description={
+                searchQuery.trim()
+                  ? 'Try a different keyword or clear your search.'
+                  : hasActiveFilters
+                  ? 'Reset project or priority filters to see archived tasks.'
+                  : 'Archived tasks appear here with their historical work sessions preserved.'
+              }
+              action={
+                searchQuery.trim() ? (
+                  <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
+                    Clear search
+                  </Button>
+                ) : hasActiveFilters ? (
+                  <Button variant="secondary" size="sm" onClick={resetFilters}>
+                    Reset filters
+                  </Button>
+                ) : undefined
+              }
             />
           ) : (
             <div className="space-y-3">

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { getSupabaseBrowserClient } from '../lib/supabaseClient';
 import { useAuth } from './AuthContext';
 import {
@@ -11,7 +11,8 @@ import { projectService, type SaveProjectInput } from '../services/projectServic
 import { taskService } from '../services/taskService';
 import { timerService } from '../services/timerService';
 import { calendarService } from '../services/calendarService';
-import { calculateSchedulePlan } from '../services/schedulingEngine';
+import { discussionService } from '../services/discussionService';
+import { buildTaskCalendarBlockPlan, calculateSchedulePlan } from '../services/schedulingEngine';
 import { getWorkspaceTodayISO } from '../services/dailyPlanning';
 import type {
   ActiveTimerState,
@@ -87,6 +88,8 @@ export interface WorkspaceContextValue {
   hasLoadedOnce: boolean;
   dataError: string | null;
   refreshData: () => Promise<void>;
+  unreadClientActivityCount: number;
+  refreshUnreadClientActivityCount: () => Promise<void>;
 
   // Drawers & Modals (TaskFormModal)
   taskDrawerOpen: boolean;
@@ -180,6 +183,32 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
   const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [unreadClientActivityCount, setUnreadClientActivityCount] = useState<number>(0);
+
+  const loadRequestSeqRef = useRef(0);
+  const activeUserIdRef = useRef<string | null>(null);
+  const lastSyncTimestampRef = useRef<number>(0);
+  const tabInstanceIdRef = useRef<string>(`tab-${Math.random().toString(36).slice(2)}`);
+  const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
+
+  useEffect(() => {
+    activeUserIdRef.current = isAuthenticated && user?.id ? user.id : null;
+  }, [isAuthenticated, user?.id]);
+
+  const broadcastWorkspaceMutation = useCallback(() => {
+    const uid = activeUserIdRef.current;
+    if (!uid || !broadcastChannelRef.current) return;
+    try {
+      broadcastChannelRef.current.postMessage({
+        type: 'workspace-mutated',
+        userId: uid,
+        sourceId: tabInstanceIdRef.current,
+        ts: Date.now(),
+      });
+    } catch {
+      // Ignore closed channel errors
+    }
+  }, []);
 
   // Modals & Drawers
   const [taskDrawerOpen, setTaskDrawerOpen] = useState(false);
@@ -223,36 +252,67 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
   }, [authProfile]);
 
+  const refreshUnreadClientActivityCount = useCallback(async () => {
+    const uid = activeUserIdRef.current;
+    if (!uid) {
+      setUnreadClientActivityCount(0);
+      return;
+    }
+    try {
+      const res = await discussionService.getUnreadNotificationCount();
+      if (activeUserIdRef.current === uid && res.data !== null) {
+        setUnreadClientActivityCount(res.data);
+      }
+    } catch {
+      // Non-blocking background count refresh
+    }
+  }, []);
+
   // Load real tasks, projects, timer, work sessions and calendar status when authenticated
   const loadUserData = useCallback(
-    async (userId: string) => {
-      setIsLoadingData(true);
-      setDataError(null);
-      const errors: string[] = [];
+    async (userId: string, options?: { silent?: boolean }) => {
+      const seq = ++loadRequestSeqRef.current;
+      const silent = Boolean(options?.silent);
+      if (!silent) {
+        setIsLoadingData(true);
+        setDataError(null);
+      }
+      const failedSections: string[] = [];
       try {
-        const [tasksRes, projectsRes, timerRes, sessionsRes, calendarRes, blocksRes] = await Promise.all([
+        const [tasksRes, projectsRes, timerRes, sessionsRes, calendarRes, blocksRes, unreadRes] = await Promise.all([
           taskService.fetchTasks(userId),
           projectService.fetchProjects(userId),
           timerService.fetchActiveTimer(userId),
           timerService.fetchWorkSessions(userId),
           calendarService.getIntegrationStatus(userId),
           taskService.fetchCalendarBlocks(userId),
+          discussionService.getUnreadNotificationCount().catch(() => ({ data: null, error: null })),
         ]);
 
+        // Ignore stale responses from earlier requests or after user sign-out
+        if (loadRequestSeqRef.current !== seq || activeUserIdRef.current !== userId) {
+          return;
+        }
+
+        lastSyncTimestampRef.current = Date.now();
+
         if (tasksRes.error) {
-          errors.push(`tasks: ${tasksRes.error}`);
+          console.warn('Could not fetch tasks:', tasksRes.error);
+          failedSections.push('tasks');
         } else if (tasksRes.data) {
           setTasks(tasksRes.data);
         }
 
         if (projectsRes.error) {
-          errors.push(`projects: ${projectsRes.error}`);
+          console.warn('Could not fetch projects:', projectsRes.error);
+          failedSections.push('projects');
         } else if (projectsRes.data) {
           setProjects(projectsRes.data);
         }
 
         if (blocksRes.error) {
-          errors.push(`calendar blocks: ${blocksRes.error}`);
+          console.warn('Could not fetch calendar blocks:', blocksRes.error);
+          failedSections.push('calendar blocks');
         } else if (blocksRes.data) {
           setCalendarBlocks(blocksRes.data);
         }
@@ -265,9 +325,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (sessionsRes.error) {
-          errors.push(`work sessions: ${sessionsRes.error}`);
+          console.warn('Could not fetch work sessions:', sessionsRes.error);
+          failedSections.push('work sessions');
         } else if (sessionsRes.data) {
           setTimeEntries(sessionsRes.data);
+        }
+
+        if (unreadRes.data !== null) {
+          setUnreadClientActivityCount(unreadRes.data);
         }
 
         if (calendarRes.data) {
@@ -288,20 +353,30 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           });
         }
 
-        if (errors.length > 0) {
-          const msg = `Could not refresh ${errors.join(', ')}.`;
+        if (failedSections.length > 0) {
+          const msg = `Could not refresh ${failedSections.join(', ')}. Showing last loaded data where available.`;
           setDataError(msg);
-          showToast(msg, 'warning');
+          if (!silent) {
+            showToast(msg, 'warning');
+          }
         } else {
+          setDataError(null);
           setHasLoadedOnce(true);
         }
       } catch (err) {
+        if (loadRequestSeqRef.current !== seq || activeUserIdRef.current !== userId) {
+          return;
+        }
         console.error('Error loading workspace data:', err);
-        const msg = 'Could not load workspace data from database.';
+        const msg = 'Could not load workspace data. Please check your connection and retry.';
         setDataError(msg);
-        showToast(msg, 'warning');
+        if (!silent) {
+          showToast(msg, 'warning');
+        }
       } finally {
-        setIsLoadingData(false);
+        if (!silent && loadRequestSeqRef.current === seq) {
+          setIsLoadingData(false);
+        }
       }
     },
     [showToast]
@@ -310,8 +385,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   // Initial and reactive data hydration
   useEffect(() => {
     if (isAuthenticated && user?.id) {
+      activeUserIdRef.current = user.id;
       loadUserData(user.id);
     } else {
+      activeUserIdRef.current = null;
+      loadRequestSeqRef.current += 1;
       // Clear data on logout or unauthenticated session to prevent data leakage.
       // Production must NEVER substitute fake, sample, or dummy preview data.
       setTasks([]);
@@ -320,10 +398,117 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setTimeEntries([]);
       setActiveTimer(null);
       setDataError(null);
+      setIsLoadingData(false);
       setHasLoadedOnce(false);
+      setUnreadClientActivityCount(0);
       setCalendarConnection(INITIAL_EMPTY_CALENDAR_CONNECTION);
     }
   }, [isAuthenticated, user?.id, loadUserData]);
+
+  // Cross-tab synchronization, focus/visibility revalidation, and scoped Realtime updates (C03 + C05)
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id) return;
+    const uid = user.id;
+
+    let channelInstance: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channelInstance = new BroadcastChannel('mwp-workspace-sync');
+      broadcastChannelRef.current = channelInstance;
+      channelInstance.onmessage = (event) => {
+        const msg = event.data;
+        if (
+          msg?.type === 'workspace-mutated' &&
+          msg.userId === uid &&
+          msg.sourceId !== tabInstanceIdRef.current
+        ) {
+          loadUserData(uid, { silent: true });
+        }
+      };
+    }
+
+    const triggerThrottledSync = () => {
+      const now = Date.now();
+      if (now - lastSyncTimestampRef.current < 2500) return;
+      loadUserData(uid, { silent: true });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        triggerThrottledSync();
+      }
+    };
+
+    const handleWindowFocus = () => {
+      triggerThrottledSync();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
+
+    // Lightweight periodic unread notification refresh (without marking read)
+    const unreadInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshUnreadClientActivityCount();
+      }
+    }, 30000);
+
+    // Scoped Supabase Realtime subscription for multi-device / cross-session sync
+    const supabase = getSupabaseBrowserClient();
+    let realtimeChannel: any = null;
+    if (supabase && typeof supabase.channel === 'function') {
+      try {
+        realtimeChannel = supabase
+          .channel(`mwp-user-${uid}`)
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'tasks', filter: `user_id=eq.${uid}` },
+            triggerThrottledSync
+          )
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'task_calendar_blocks', filter: `user_id=eq.${uid}` },
+            triggerThrottledSync
+          )
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'time_entries', filter: `user_id=eq.${uid}` },
+            triggerThrottledSync
+          )
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'active_timer_sessions', filter: `user_id=eq.${uid}` },
+            triggerThrottledSync
+          )
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'projects', filter: `user_id=eq.${uid}` },
+            triggerThrottledSync
+          )
+          .subscribe();
+      } catch {
+        // Degrades safely to focus/visibility/BroadcastChannel when Realtime is unavailable
+      }
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.clearInterval(unreadInterval);
+      if (channelInstance) {
+        channelInstance.close();
+        if (broadcastChannelRef.current === channelInstance) {
+          broadcastChannelRef.current = null;
+        }
+      }
+      if (supabase && realtimeChannel && typeof supabase.removeChannel === 'function') {
+        try {
+          supabase.removeChannel(realtimeChannel);
+        } catch {
+          // Ignore teardown errors
+        }
+      }
+    };
+  }, [isAuthenticated, user?.id, loadUserData, refreshUnreadClientActivityCount]);
 
   const refreshCalendarBlocks = useCallback(async () => {
     const currentUserId = user?.id || profile.id;
@@ -439,14 +624,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (res.error) {
           showToast(`Could not resume timer: ${res.error}`, 'warning');
           setActiveTimer(prevTimer);
-        } else if (res.data) {
-          setActiveTimer(res.data);
+          if (res.data) {
+            setActiveTimer(res.data);
+          }
+          broadcastWorkspaceMutation();
         }
       });
     }
 
     showToast('Timer resumed.', 'info');
-  }, [activeTimer, isAuthenticated, showToast, user?.id]);
+  }, [activeTimer, broadcastWorkspaceMutation, isAuthenticated, showToast, user?.id]);
 
   const startTaskTimer = useCallback(
     (taskId: string) => {
@@ -491,12 +678,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           } else if (res.data) {
             setActiveTimer(res.data);
           }
+          broadcastWorkspaceMutation();
         });
+      } else {
+        broadcastWorkspaceMutation();
       }
 
       showToast('Timer started.', 'success');
     },
-    [activeTimer, isAuthenticated, resumeActiveTimer, showToast, tasks, user?.id]
+    [activeTimer, broadcastWorkspaceMutation, isAuthenticated, resumeActiveTimer, showToast, tasks, user?.id]
   );
 
   const pauseActiveTimer = useCallback(() => {
@@ -546,12 +736,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               ...prev.filter((e) => e.id !== optimisticSession.id),
             ]);
           }
+          broadcastWorkspaceMutation();
         }
       });
     }
 
     showToast('Timer paused.', 'info');
-  }, [activeTimer, isAuthenticated, profile.id, showToast, tasks, timeEntries, user?.id]);
+  }, [activeTimer, broadcastWorkspaceMutation, isAuthenticated, profile.id, showToast, tasks, timeEntries, user?.id]);
 
   const stopAndSaveActiveTimer = useCallback(async (): Promise<void> => {
     if (!activeTimer) return;
@@ -590,16 +781,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setActiveTimer(prevTimer);
         setTimeEntries(prevEntries);
         return;
-      } else if (res.savedSession && optimisticSession) {
-        setTimeEntries((prev) => [
-          res.savedSession!,
-          ...prev.filter((e) => e.id !== optimisticSession!.id),
-        ]);
+      } else {
+        if (res.savedSession && optimisticSession) {
+          setTimeEntries((prev) => [
+            res.savedSession!,
+            ...prev.filter((e) => e.id !== optimisticSession!.id),
+          ]);
+        }
+        broadcastWorkspaceMutation();
       }
     }
 
     showToast('Time entry saved.', 'success');
-  }, [activeTimer, isAuthenticated, profile.id, showToast, tasks, timeEntries, user?.id]);
+  }, [activeTimer, broadcastWorkspaceMutation, isAuthenticated, profile.id, showToast, tasks, timeEntries, user?.id]);
 
   const confirmSaveAndSwitch = useCallback(() => {
     if (!pendingSwitch) return;
@@ -663,12 +857,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               ...prev.filter((e) => e.id !== optimisticPrevSession!.id),
             ]);
           }
+          broadcastWorkspaceMutation();
         }
       });
     }
 
     showToast('Saved previous timer session and switched to new task.', 'success');
-  }, [activeTimer, isAuthenticated, pendingSwitch, profile.id, showToast, tasks, timeEntries, user?.id]);
+  }, [activeTimer, broadcastWorkspaceMutation, isAuthenticated, pendingSwitch, profile.id, showToast, tasks, timeEntries, user?.id]);
 
   const toggleRecoveringPreview = useCallback(() => {
     if (!activeTimer) {
@@ -719,7 +914,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           ? parseInt(values.reminderOffsetMinutes, 10) || null
           : null;
 
-      const shouldSync = Boolean(scheduledDate && (values.syncToGoogleCalendar ?? true));
+      const shouldSync = Boolean(scheduledDate && values.syncToGoogleCalendar);
 
       const isMultiDay = Boolean(
         values.isMultiDay ||
@@ -779,21 +974,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
         setTasks((prev) => prev.map((t) => (t.id === existingTaskId ? updatedTask : t)));
 
-        // Optimistically update scheduled calendar blocks (preserve completed historical records)
-        if (scheduledDate) {
-          const plan = calculateSchedulePlan({
-            startDate: scheduledDate,
-            endDate: scheduledEndDate || scheduledDate,
-            dailyPlannedHours: dailyPlannedMinutes ? dailyPlannedMinutes / 60 : (plannedMinutes ? plannedMinutes / 60 : 1),
-            preferredStartTime: scheduledStartTime || '09:00',
-            includeWeekends,
-          });
+        // Optimistically update scheduled calendar blocks ONLY for timed/multi-day tasks (preserve completed historical records)
+        const blockPlan = buildTaskCalendarBlockPlan({
+          startDate: scheduledDate,
+          endDate: scheduledEndDate,
+          scheduledStartTime,
+          dailyPlannedMinutes,
+          plannedDurationMinutes: plannedMinutes,
+          includeWeekends,
+        });
+        if (blockPlan.blocks.length > 0) {
           const completedDates = new Set(
             calendarBlocks
               .filter((b) => b.taskId === existingTaskId && b.status === 'completed')
               .map((b) => b.blockDate)
           );
-          const optimisticBlocks: TaskCalendarBlock[] = plan.blocks
+          const optimisticBlocks: TaskCalendarBlock[] = blockPlan.blocks
             .filter((b) => !completedDates.has(b.date))
             .map((b, idx) => ({
               id: `temp-block-${existingTaskId}-${idx}-${Date.now()}`,
@@ -829,6 +1025,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           } else if (res.data) {
             setTasks((prev) => prev.map((t) => (t.id === existingTaskId ? res.data! : t)));
             await refreshCalendarBlocks();
+            broadcastWorkspaceMutation();
           }
         }
 
@@ -867,16 +1064,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
       setTasks((prev) => [newTask, ...prev]);
 
-      // Optimistically allocate calendar blocks for new task
-      if (scheduledDate) {
-        const plan = calculateSchedulePlan({
-          startDate: scheduledDate,
-          endDate: scheduledEndDate || scheduledDate,
-          dailyPlannedHours: dailyPlannedMinutes ? dailyPlannedMinutes / 60 : (plannedMinutes ? plannedMinutes / 60 : 1),
-          preferredStartTime: scheduledStartTime || '09:00',
-          includeWeekends,
-        });
-        const optimisticBlocks: TaskCalendarBlock[] = plan.blocks.map((b, idx) => ({
+      // Optimistically allocate calendar blocks ONLY for timed or multi-day new task
+      const newBlockPlan = buildTaskCalendarBlockPlan({
+        startDate: scheduledDate,
+        endDate: scheduledEndDate,
+        scheduledStartTime,
+        dailyPlannedMinutes,
+        plannedDurationMinutes: plannedMinutes,
+        includeWeekends,
+      });
+      if (newBlockPlan.blocks.length > 0) {
+        const optimisticBlocks: TaskCalendarBlock[] = newBlockPlan.blocks.map((b, idx) => ({
           id: `temp-block-${tempId}-${idx}-${Date.now()}`,
           userId: currentUserId,
           taskId: tempId,
@@ -901,6 +1099,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         } else if (res.data) {
           setTasks((prev) => prev.map((t) => (t.id === tempId ? res.data! : t)));
           await refreshCalendarBlocks();
+          broadcastWorkspaceMutation();
         }
       }
 
@@ -958,6 +1157,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         } else if (res.data) {
           setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data! : t)));
           await refreshCalendarBlocks();
+          broadcastWorkspaceMutation();
         }
       }
 
@@ -966,7 +1166,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         'success'
       );
     },
-    [activeTimer, calendarBlocks, isAuthenticated, refreshCalendarBlocks, showToast, tasks, user?.id]
+    [activeTimer, broadcastWorkspaceMutation, calendarBlocks, isAuthenticated, refreshCalendarBlocks, showToast, tasks, user?.id]
   );
 
   const confirmStopSaveAndComplete = useCallback(() => {
@@ -1066,15 +1266,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           const taskEndDate = target.scheduledEndDate || target.scheduledDate;
           if (taskEndDate >= todayIso) {
             const effectiveStartDate = target.scheduledDate < todayIso ? todayIso : target.scheduledDate;
-            const plan = calculateSchedulePlan({
+            const plan = buildTaskCalendarBlockPlan({
               startDate: effectiveStartDate,
-              endDate: taskEndDate,
-              dailyPlannedHours: target.dailyPlannedMinutes
-                ? target.dailyPlannedMinutes / 60
-                : target.plannedDurationMinutes
-                ? target.plannedDurationMinutes / 60
-                : 1,
-              preferredStartTime: target.scheduledStartTime || '09:00',
+              endDate: target.scheduledEndDate,
+              scheduledStartTime: target.scheduledStartTime,
+              dailyPlannedMinutes: target.dailyPlannedMinutes,
+              plannedDurationMinutes: target.plannedDurationMinutes,
               includeWeekends: target.includeWeekends,
               existingTasks: tasks.filter((t) => !t.isArchived && t.id !== taskId),
               existingBlocks: calendarBlocks,
@@ -1132,6 +1329,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             res.warning ? 'info' : 'success'
           );
           await refreshCalendarBlocks();
+          broadcastWorkspaceMutation();
           return true;
         }
       } else {
@@ -1166,13 +1364,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             showToast(`Error deleting task: ${res.error}`, 'warning');
             setTasks(prevTasks);
             setCalendarBlocks(prevBlocks);
+          } else {
+            broadcastWorkspaceMutation();
           }
         });
       }
 
       showToast('Task permanently deleted. Historical work sessions preserved.', 'warning');
     },
-    [activeTimer, calendarBlocks, isAuthenticated, showToast, tasks, user?.id]
+    [activeTimer, broadcastWorkspaceMutation, calendarBlocks, isAuthenticated, showToast, tasks, user?.id]
   );
 
   const requestDeleteTask = useCallback((task: Task) => {
@@ -1220,12 +1420,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         } else if (res.data) {
           setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data! : t)));
           await refreshCalendarBlocks();
+          broadcastWorkspaceMutation();
         }
       }
 
       showToast(dateIso ? `Task scheduled for ${dateIso}.` : 'Task moved to Unscheduled.', 'success');
     },
-    [isAuthenticated, refreshCalendarBlocks, showToast, tasks, user?.id]
+    [broadcastWorkspaceMutation, isAuthenticated, refreshCalendarBlocks, showToast, tasks, user?.id]
   );
 
   const saveProject = useCallback(
@@ -1257,6 +1458,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               }
             } else if (res.data) {
               setProjects((prev) => prev.map((p) => (p.id === input.id ? res.data! : p)));
+              broadcastWorkspaceMutation();
             }
           });
         }
@@ -1287,13 +1489,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             setProjects((prev) => prev.filter((p) => p.id !== tempId));
           } else if (res.data) {
             setProjects((prev) => prev.map((p) => (p.id === tempId ? res.data! : p)));
+            broadcastWorkspaceMutation();
           }
         });
       }
 
       showToast('Project created.', 'success');
     },
-    [isAuthenticated, profile.id, projects, showToast, user?.id]
+    [broadcastWorkspaceMutation, isAuthenticated, profile.id, projects, showToast, user?.id]
   );
 
   const toggleArchiveProject = useCallback(
@@ -1315,13 +1518,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           if (res.error) {
             showToast(`Error updating project: ${res.error}`, 'warning');
             setProjects((prev) => prev.map((p) => (p.id === projectId ? target : p)));
+          } else {
+            broadcastWorkspaceMutation();
           }
         });
       }
 
       showToast('Project archive status updated.', 'info');
     },
-    [isAuthenticated, projects, showToast, user?.id]
+    [broadcastWorkspaceMutation, isAuthenticated, projects, showToast, user?.id]
   );
 
   const deleteProject = useCallback(
@@ -1338,13 +1543,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           if (res.error) {
             showToast(`Error deleting project: ${res.error}`, 'warning');
             setProjects(prevProjects);
+          } else {
+            broadcastWorkspaceMutation();
           }
         });
       }
 
       showToast('Project deleted.', 'warning');
     },
-    [isAuthenticated, projects, showToast, user?.id]
+    [broadcastWorkspaceMutation, isAuthenticated, projects, showToast, user?.id]
   );
 
   const addManualTimeEntry = useCallback(
@@ -1401,13 +1608,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               setTimeEntries((prev) => prev.filter((e) => e.id !== tempId));
             } else if (res.data) {
               setTimeEntries((prev) => [res.data!, ...prev.filter((e) => e.id !== tempId)]);
+              broadcastWorkspaceMutation();
             }
           });
       }
 
       showToast('Manual time entry added.', 'success');
     },
-    [isAuthenticated, profile.id, showToast, tasks, user?.id]
+    [broadcastWorkspaceMutation, isAuthenticated, profile.id, showToast, tasks, user?.id]
   );
 
   const deleteTimeEntry = useCallback(
@@ -1420,13 +1628,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           if (res.error) {
             showToast(`Could not delete session: ${res.error}`, 'warning');
             setTimeEntries(prevEntries);
+          } else {
+            broadcastWorkspaceMutation();
           }
         });
       }
 
       showToast('Work session removed.', 'info');
     },
-    [isAuthenticated, showToast, timeEntries, user?.id]
+    [broadcastWorkspaceMutation, isAuthenticated, showToast, timeEntries, user?.id]
   );
 
   const updateProfilePreferences = useCallback(
@@ -1525,6 +1735,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       hasLoadedOnce,
       dataError,
       refreshData,
+      unreadClientActivityCount,
+      refreshUnreadClientActivityCount,
       taskDrawerOpen,
       taskModalOpen: taskDrawerOpen,
       editingTask,
@@ -1609,6 +1821,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       refreshCalendarBlocks,
       refreshCalendarStatus,
       refreshData,
+      refreshUnreadClientActivityCount,
       requestDeleteTask,
       resumeActiveTimer,
       retryCalendarSync,
@@ -1626,6 +1839,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       toggleArchiveProject,
       toggleRecoveringPreview,
       toggleTaskCompletion,
+      unreadClientActivityCount,
       updateProfilePreferences,
     ]
   );

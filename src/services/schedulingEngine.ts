@@ -411,3 +411,67 @@ export function calculateSchedulePlan(params: {
     blocks,
   };
 }
+
+/**
+ * Determines whether a task should have explicit timed calendar blocks reserved.
+ * Unscheduled tasks and single-day date-only tasks without an explicit start time
+ * must never synthesize a default 09:00–10:00 reservation.
+ */
+export function shouldAllocateCalendarBlocks(task: {
+  scheduledDate?: string | null;
+  scheduledEndDate?: string | null;
+  scheduledStartTime?: string | null;
+}): boolean {
+  const start = task.scheduledDate?.trim();
+  if (!start) return false;
+  const end = task.scheduledEndDate?.trim();
+  const isMultiDay = Boolean(end && end > start);
+  const hasExplicitStartTime = Boolean(task.scheduledStartTime?.trim());
+  return isMultiDay || hasExplicitStartTime;
+}
+
+/**
+ * Generates calendar blocks only for explicitly timed single-day tasks or multi-day tasks.
+ * Returns zero blocks for unscheduled and date-only untimed tasks.
+ */
+export function buildTaskCalendarBlockPlan(params: {
+  startDate?: string | null;
+  endDate?: string | null;
+  scheduledStartTime?: string | null;
+  dailyPlannedMinutes?: number | null;
+  plannedDurationMinutes?: number | null;
+  includeWeekends?: boolean;
+  existingTasks?: Task[];
+  existingBlocks?: TaskCalendarBlock[];
+  excludeTaskId?: string;
+}): ScheduleCalculationResult {
+  const start = params.startDate?.trim() || '';
+  if (
+    !shouldAllocateCalendarBlocks({
+      scheduledDate: start,
+      scheduledEndDate: params.endDate,
+      scheduledStartTime: params.scheduledStartTime,
+    })
+  ) {
+    return {
+      hasConflict: false,
+      workingDays: [],
+      totalPlannedMinutes: 0,
+      dailyDurationMinutes: 0,
+      conflicts: [],
+      blocks: [],
+    };
+  }
+
+  const dailyMinutes = params.dailyPlannedMinutes || params.plannedDurationMinutes || 60;
+  return calculateSchedulePlan({
+    startDate: start,
+    endDate: params.endDate || start,
+    dailyPlannedHours: dailyMinutes / 60,
+    preferredStartTime: params.scheduledStartTime?.trim() || DEFAULT_WORKING_START,
+    includeWeekends: Boolean(params.includeWeekends),
+    existingTasks: params.existingTasks,
+    existingBlocks: params.existingBlocks,
+    excludeTaskId: params.excludeTaskId,
+  });
+}

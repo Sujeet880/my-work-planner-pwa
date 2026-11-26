@@ -11,6 +11,7 @@ import type { Database } from '../types/database.types';
 import { calendarService } from './calendarService';
 import { reminderService } from './reminderService';
 import {
+  buildTaskCalendarBlockPlan,
   calculateSchedulePlan,
   calculateTotalPlannedMinutes,
   calculateWorkingDays,
@@ -138,7 +139,6 @@ export const taskService = {
       plannedMinutes = calculateTotalPlannedMinutes(dailyHours, workingDays.length);
     } else if (values.plannedDurationMinutes.trim()) {
       plannedMinutes = Math.max(1, parseInt(values.plannedDurationMinutes, 10) || 0);
-      dailyPlannedMinutes = plannedMinutes;
     }
 
     const reminderOffset = values.reminderOffsetMinutes.trim()
@@ -149,7 +149,7 @@ export const taskService = {
       ? Math.max(0, parseInt(values.remainingEstimateMinutes, 10) || 0)
       : null;
 
-    const shouldSyncCalendar = values.syncToGoogleCalendar ?? Boolean(scheduledDate);
+    const shouldSyncCalendar = Boolean(scheduledDate && values.syncToGoogleCalendar);
 
     try {
       const insertPayload: any = {
@@ -200,36 +200,35 @@ export const taskService = {
 
       const task = data ? mapTaskFromRow(data) : null;
       if (task) {
-        // Automatically allocate calendar time blocks for scheduled dates
-        if (task.scheduledDate) {
-          const plan = calculateSchedulePlan({
-            startDate: task.scheduledDate,
-            endDate: task.scheduledEndDate || task.scheduledDate,
-            dailyPlannedHours: task.dailyPlannedMinutes ? task.dailyPlannedMinutes / 60 : (task.plannedDurationMinutes ? task.plannedDurationMinutes / 60 : 1),
-            preferredStartTime: task.scheduledStartTime || '09:00',
-            includeWeekends: task.includeWeekends,
-          });
+        // Allocate calendar blocks only for multi-day or explicitly timed tasks (never date-only quick-add)
+        const plan = buildTaskCalendarBlockPlan({
+          startDate: task.scheduledDate,
+          endDate: task.scheduledEndDate,
+          scheduledStartTime: task.scheduledStartTime,
+          dailyPlannedMinutes: task.dailyPlannedMinutes,
+          plannedDurationMinutes: task.plannedDurationMinutes,
+          includeWeekends: task.includeWeekends,
+        });
 
-          if (plan.blocks.length > 0) {
-            const syncRes = await taskService.syncTaskCalendarBlocks(
-              userId,
-              task.id,
-              plan.blocks.map((b) => ({
-                blockDate: b.date,
-                startTime: b.startTime,
-                endTime: b.endTime,
-                durationMinutes: b.durationMinutes,
-              }))
-            );
-            if (syncRes.error) {
-              console.error('Calendar blocks failed to save:', syncRes.error);
-              // Compensating rollback: remove orphan task row so partial creation never persists silently
-              await supabase.from('tasks').delete().eq('id', task.id).eq('user_id', userId);
-              return {
-                data: null,
-                error: `Failed to save calendar blocks: ${syncRes.error}`,
-              };
-            }
+        if (plan.blocks.length > 0) {
+          const syncRes = await taskService.syncTaskCalendarBlocks(
+            userId,
+            task.id,
+            plan.blocks.map((b) => ({
+              blockDate: b.date,
+              startTime: b.startTime,
+              endTime: b.endTime,
+              durationMinutes: b.durationMinutes,
+            }))
+          );
+          if (syncRes.error) {
+            console.error('Calendar blocks failed to save:', syncRes.error);
+            // Compensating rollback: remove orphan task row so partial creation never persists silently
+            await supabase.from('tasks').delete().eq('id', task.id).eq('user_id', userId);
+            return {
+              data: null,
+              error: `Failed to save calendar blocks: ${syncRes.error}`,
+            };
           }
         }
 
@@ -303,7 +302,6 @@ export const taskService = {
       plannedMinutes = calculateTotalPlannedMinutes(dailyHours, workingDays.length);
     } else if (values.plannedDurationMinutes.trim()) {
       plannedMinutes = Math.max(1, parseInt(values.plannedDurationMinutes, 10) || 0);
-      dailyPlannedMinutes = plannedMinutes;
     }
 
     const reminderOffset = values.reminderOffsetMinutes.trim()
@@ -314,7 +312,7 @@ export const taskService = {
       ? (values.remainingEstimateMinutes.trim() ? Math.max(0, parseInt(values.remainingEstimateMinutes, 10) || 0) : null)
       : undefined;
 
-    const shouldSyncCalendar = values.syncToGoogleCalendar ?? Boolean(scheduledDate);
+    const shouldSyncCalendar = Boolean(scheduledDate && values.syncToGoogleCalendar);
 
     try {
       const { data: prevTaskRow } = await supabase
@@ -368,49 +366,35 @@ export const taskService = {
 
       const task = data ? mapTaskFromRow(data) : null;
       if (task) {
-        // Automatically synchronize calendar time blocks for task
-        if (task.scheduledDate) {
-          const plan = calculateSchedulePlan({
-            startDate: task.scheduledDate,
-            endDate: task.scheduledEndDate || task.scheduledDate,
-            dailyPlannedHours: task.dailyPlannedMinutes ? task.dailyPlannedMinutes / 60 : (task.plannedDurationMinutes ? task.plannedDurationMinutes / 60 : 1),
-            preferredStartTime: task.scheduledStartTime || '09:00',
-            includeWeekends: task.includeWeekends,
-          });
+        // Sync calendar blocks ONLY when explicitly timed or multi-day; clears stale scheduled blocks for date-only/inbox
+        const plan = buildTaskCalendarBlockPlan({
+          startDate: task.scheduledDate,
+          endDate: task.scheduledEndDate,
+          scheduledStartTime: task.scheduledStartTime,
+          dailyPlannedMinutes: task.dailyPlannedMinutes,
+          plannedDurationMinutes: task.plannedDurationMinutes,
+          includeWeekends: task.includeWeekends,
+        });
 
-          const syncRes = await taskService.syncTaskCalendarBlocks(
-            userId,
-            task.id,
-            plan.blocks.map((b) => ({
-              blockDate: b.date,
-              startTime: b.startTime,
-              endTime: b.endTime,
-              durationMinutes: b.durationMinutes,
-            }))
-          );
-          if (syncRes.error) {
-            console.error('Calendar blocks failed to sync on update:', syncRes.error);
-            if (prevTaskRow) {
-              await supabase.from('tasks').update(prevTaskRow as any).eq('id', taskId).eq('user_id', userId);
-            }
-            return {
-              data: null,
-              error: `Failed to sync calendar blocks: ${syncRes.error}`,
-            };
+        const syncRes = await taskService.syncTaskCalendarBlocks(
+          userId,
+          task.id,
+          plan.blocks.map((b) => ({
+            blockDate: b.date,
+            startTime: b.startTime,
+            endTime: b.endTime,
+            durationMinutes: b.durationMinutes,
+          }))
+        );
+        if (syncRes.error) {
+          console.error('Calendar blocks failed to sync on update:', syncRes.error);
+          if (prevTaskRow) {
+            await supabase.from('tasks').update(prevTaskRow as any).eq('id', taskId).eq('user_id', userId);
           }
-        } else {
-          // Moved to inbox -> clear scheduled calendar blocks
-          const syncRes = await taskService.syncTaskCalendarBlocks(userId, task.id, []);
-          if (syncRes.error) {
-            console.error('Calendar blocks failed to clear on inbox move:', syncRes.error);
-            if (prevTaskRow) {
-              await supabase.from('tasks').update(prevTaskRow as any).eq('id', taskId).eq('user_id', userId);
-            }
-            return {
-              data: null,
-              error: `Failed to clear calendar blocks: ${syncRes.error}`,
-            };
-          }
+          return {
+            data: null,
+            error: `Failed to sync calendar blocks: ${syncRes.error}`,
+          };
         }
 
         if (task.syncToGoogleCalendar && task.scheduledDate) {
@@ -494,7 +478,7 @@ export const taskService = {
             console.warn('Could not mark calendar blocks completed:', blockCompleteErr.message);
           }
         } else if (task.scheduledDate) {
-          // Task reopened: restore future blocks to 'scheduled' and sync missing blocks if needed
+          // Task reopened: restore future blocks to 'scheduled' and sync missing blocks ONLY for timed/multi-day tasks
           const todayIso = getLocalDateISO();
           await supabase
             .from('task_calendar_blocks')
@@ -504,11 +488,12 @@ export const taskService = {
             .eq('status', 'completed')
             .gte('block_date', todayIso);
 
-          const plan = calculateSchedulePlan({
+          const plan = buildTaskCalendarBlockPlan({
             startDate: task.scheduledDate,
-            endDate: task.scheduledEndDate || task.scheduledDate,
-            dailyPlannedHours: task.dailyPlannedMinutes ? task.dailyPlannedMinutes / 60 : (task.plannedDurationMinutes ? task.plannedDurationMinutes / 60 : 1),
-            preferredStartTime: task.scheduledStartTime || '09:00',
+            endDate: task.scheduledEndDate,
+            scheduledStartTime: task.scheduledStartTime,
+            dailyPlannedMinutes: task.dailyPlannedMinutes,
+            plannedDurationMinutes: task.plannedDurationMinutes,
             includeWeekends: task.includeWeekends,
           });
 
@@ -597,43 +582,32 @@ export const taskService = {
 
       const task = data ? mapTaskFromRow(data) : null;
       if (task) {
-        // Automatically synchronize calendar time blocks for task
-        if (task.scheduledDate) {
-          const plan = calculateSchedulePlan({
-            startDate: task.scheduledDate,
-            endDate: task.scheduledEndDate || task.scheduledDate,
-            dailyPlannedHours: task.dailyPlannedMinutes ? task.dailyPlannedMinutes / 60 : (task.plannedDurationMinutes ? task.plannedDurationMinutes / 60 : 1),
-            preferredStartTime: task.scheduledStartTime || '09:00',
-            includeWeekends: task.includeWeekends,
-          });
+        // Synchronize calendar blocks ONLY for timed or multi-day tasks (date-only stays untimed)
+        const plan = buildTaskCalendarBlockPlan({
+          startDate: task.scheduledDate,
+          endDate: task.scheduledEndDate,
+          scheduledStartTime: task.scheduledStartTime,
+          dailyPlannedMinutes: task.dailyPlannedMinutes,
+          plannedDurationMinutes: task.plannedDurationMinutes,
+          includeWeekends: task.includeWeekends,
+        });
 
-          const syncRes = await taskService.syncTaskCalendarBlocks(
-            userId,
-            task.id,
-            plan.blocks.map((b) => ({
-              blockDate: b.date,
-              startTime: b.startTime,
-              endTime: b.endTime,
-              durationMinutes: b.durationMinutes,
-            }))
-          );
-          if (syncRes.error) {
-            console.error('Calendar blocks failed to sync on schedule:', syncRes.error);
-            return {
-              data: task,
-              error: `Task scheduled, but calendar blocks could not be saved: ${syncRes.error}`,
-            };
-          }
-        } else {
-          // Moved to inbox -> clear scheduled calendar blocks
-          const syncRes = await taskService.syncTaskCalendarBlocks(userId, task.id, []);
-          if (syncRes.error) {
-            console.error('Calendar blocks failed to clear on inbox move:', syncRes.error);
-            return {
-              data: task,
-              error: `Task moved to inbox, but calendar blocks could not be cleared: ${syncRes.error}`,
-            };
-          }
+        const syncRes = await taskService.syncTaskCalendarBlocks(
+          userId,
+          task.id,
+          plan.blocks.map((b) => ({
+            blockDate: b.date,
+            startTime: b.startTime,
+            endTime: b.endTime,
+            durationMinutes: b.durationMinutes,
+          }))
+        );
+        if (syncRes.error) {
+          console.error('Calendar blocks failed to sync on schedule:', syncRes.error);
+          return {
+            data: task,
+            error: `Task ${task.scheduledDate ? 'scheduled' : 'moved to inbox'}, but calendar blocks could not be saved: ${syncRes.error}`,
+          };
         }
 
         if (task.syncToGoogleCalendar && task.scheduledDate) {
@@ -878,15 +852,12 @@ export const taskService = {
             allBlocks.filter((b: TaskCalendarBlock) => b.taskId === taskId).map((b: TaskCalendarBlock) => b.blockDate)
           );
 
-          const plan = calculateSchedulePlan({
+          const plan = buildTaskCalendarBlockPlan({
             startDate: effectiveStartDate,
-            endDate: taskEndDate,
-            dailyPlannedHours: task.dailyPlannedMinutes
-              ? task.dailyPlannedMinutes / 60
-              : task.plannedDurationMinutes
-              ? task.plannedDurationMinutes / 60
-              : 1,
-            preferredStartTime: task.scheduledStartTime || '09:00',
+            endDate: task.scheduledEndDate,
+            scheduledStartTime: task.scheduledStartTime,
+            dailyPlannedMinutes: task.dailyPlannedMinutes,
+            plannedDurationMinutes: task.plannedDurationMinutes,
             includeWeekends: task.includeWeekends,
             existingTasks: otherTasks,
             existingBlocks: allBlocks,
