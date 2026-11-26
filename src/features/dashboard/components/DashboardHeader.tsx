@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Plus, Search, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Bell, Plus, Search, X } from 'lucide-react';
 
 export interface DashboardHeaderProps {
   greeting: string;
@@ -7,6 +8,7 @@ export interface DashboardHeaderProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
   onNewTask: () => void;
+  unreadNotificationCount?: number;
 }
 
 export function DashboardHeader({
@@ -15,6 +17,7 @@ export function DashboardHeader({
   searchQuery,
   onSearchChange,
   onNewTask,
+  unreadNotificationCount = 0,
 }: DashboardHeaderProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -35,10 +38,12 @@ export function DashboardHeader({
     }
   };
 
+  const hasUnread = unreadNotificationCount > 0;
+
   return (
     <div className="space-y-3">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <header className="flex items-start justify-between gap-3 sm:items-center">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-[#1A1F2C] sm:text-3xl">
             {greeting}
           </h1>
@@ -48,7 +53,34 @@ export function DashboardHeader({
         </div>
 
         {/* Toolbar Controls — single global New task on mobile lives in AppShell */}
-        <div className="flex items-center gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <Link
+            to="/inbox"
+            aria-label={
+              hasUnread
+                ? `Client Inbox (${unreadNotificationCount} unread)`
+                : 'Client Inbox'
+            }
+            title={
+              hasUnread
+                ? `${unreadNotificationCount} unread client ${unreadNotificationCount === 1 ? 'message' : 'messages'}`
+                : 'Open Client Inbox'
+            }
+            className={`relative flex h-10 items-center justify-center gap-1.5 rounded-xl border px-2.5 sm:px-3 transition-all ${
+              hasUnread
+                ? 'border-[#2F65F6]/30 bg-[#EDF2FE] text-[#2F65F6] hover:bg-[#DDE7FD]'
+                : 'border-[#E4E7EC] bg-white text-[#667085] hover:bg-[#F8FAFD] hover:text-[#1A1F2C]'
+            }`}
+          >
+            <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline text-xs font-semibold">Inbox</span>
+            {hasUnread && (
+              <span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-[#2F65F6] px-1.5 text-[10px] font-bold text-white tabular-nums-strict">
+                {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
+              </span>
+            )}
+          </Link>
+
           <button
             ref={searchToggleRef}
             type="button"

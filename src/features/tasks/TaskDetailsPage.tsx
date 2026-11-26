@@ -57,6 +57,10 @@ export function TaskDetailsPage() {
     openEditTaskDrawer,
     openManualEntryModal,
     toggleTaskCompletion,
+    isLoadingData,
+    hasLoadedOnce,
+    dataError,
+    refreshData,
     archiveTask,
     deleteTask,
     startTaskTimer,
@@ -69,6 +73,51 @@ export function TaskDetailsPage() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const task = tasks.find((t) => t.id === taskId);
+  if (!task && (isLoadingData || !hasLoadedOnce)) {
+    return (
+      <div className="space-y-4">
+        <Link
+          to="/tasks"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2F65F6] hover:underline"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Back to My Tasks</span>
+        </Link>
+        <div className="rounded-[24px] border border-[#E9ECF5] bg-white p-10 text-center" role="status" aria-live="polite">
+          <div className="mx-auto h-7 w-7 animate-spin rounded-full border-2 border-[#2F65F6] border-t-transparent" />
+          <h2 className="mt-3 text-base font-bold text-[#1A1F2C]">Loading task details...</h2>
+          <p className="mt-1 text-xs text-[#667085]">Fetching task schedule, calendar blocks, and tracked work.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!task && dataError) {
+    return (
+      <div className="space-y-4">
+        <Link
+          to="/tasks"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2F65F6] hover:underline"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Back to My Tasks</span>
+        </Link>
+        <div className="rounded-[24px] border border-[#F5C2C7] bg-white p-8">
+          <EmptyState
+            icon={<Clock className="h-6 w-6 text-[#C2414B]" />}
+            title="Could not load task details"
+            description={dataError}
+            action={
+              <Button variant="primary" onClick={refreshData}>
+                Retry loading
+              </Button>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
+
   if (!task) {
     return (
       <div className="space-y-4">

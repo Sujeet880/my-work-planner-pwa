@@ -35,6 +35,8 @@ export interface TodayTaskListProps {
   timeFormat: Profile['timeFormat'];
   isLoading: boolean;
   dataError: string | null;
+  searchQuery?: string;
+  onClearSearch?: () => void;
   onRetry: () => void;
   onStatusFilterChange: (filter: DashboardFilter) => void;
   onToggleComplete: (taskId: string) => void;
@@ -57,6 +59,8 @@ export function TodayTaskList({
   timeFormat,
   isLoading,
   dataError,
+  searchQuery = '',
+  onClearSearch,
   onRetry,
   onStatusFilterChange,
   onToggleComplete,
@@ -178,36 +182,38 @@ export function TodayTaskList({
         )}
       </form>
 
-      {/* Filter Tabs Bar */}
-      <div
-        className="mt-4 flex flex-wrap items-center gap-1.5 border-b border-[#F0F3F9] pb-3"
-        role="tablist"
-        aria-label="Filter today tasks by status"
-      >
-        {(
-          [
-            { key: 'all', label: `All (${todayEntries.length})` },
-            { key: 'todo', label: `To Do (${todoCount})` },
-            { key: 'in_progress', label: `In Progress (${inProgressCount})` },
-            { key: 'completed', label: `Done (${completedCount})` },
-          ] as { key: DashboardFilter; label: string }[]
-        ).map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            role="tab"
-            aria-selected={statusFilter === tab.key}
-            onClick={() => onStatusFilterChange(tab.key)}
-            className={`rounded-full px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
-              statusFilter === tab.key
-                ? 'bg-[#EDF2FE] text-[#2F65F6]'
-                : 'text-[#667085] hover:text-[#1A1F2C]'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      {/* Filter Tabs Bar — hidden on genuinely empty day to avoid noise */}
+      {todayEntries.length > 0 && (
+        <div
+          className="mt-4 flex flex-wrap items-center gap-1.5 border-b border-[#F0F3F9] pb-3"
+          role="tablist"
+          aria-label="Filter today tasks by status"
+        >
+          {(
+            [
+              { key: 'all', label: `All (${todayEntries.length})` },
+              { key: 'todo', label: `To Do (${todoCount})` },
+              { key: 'in_progress', label: `In Progress (${inProgressCount})` },
+              { key: 'completed', label: `Done (${completedCount})` },
+            ] as { key: DashboardFilter; label: string }[]
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={statusFilter === tab.key}
+              onClick={() => onStatusFilterChange(tab.key)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
+                statusFilter === tab.key
+                  ? 'bg-[#EDF2FE] text-[#2F65F6]'
+                  : 'text-[#667085] hover:text-[#1A1F2C]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Distinct Loading, Empty, and Populated States */}
       {isLoading && todayEntries.length === 0 ? (
@@ -301,7 +307,7 @@ export function TodayTaskList({
 
                 {/* Right: Duration + Play Timer Button + Options */}
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-xs font-semibold text-[#1A1F2C] tabular-nums-strict">
+                  <span className="whitespace-nowrap text-xs font-semibold text-[#1A1F2C] tabular-nums-strict">
                     {todayDurationMinutes
                       ? formatDuration(todayDurationMinutes * 60)
                       : '—'}
@@ -351,15 +357,41 @@ export function TodayTaskList({
         <div className="py-8 text-center">
           <CheckCircle2 className="mx-auto h-7 w-7 text-[#16845B]" aria-hidden="true" />
           <h3 className="mt-2 text-sm font-bold text-[#1A1F2C]">
-            {todayEntries.length === 0
+            {searchQuery.trim()
+              ? 'No results for this search'
+              : todayEntries.length === 0
               ? 'No tasks scheduled for today'
-              : 'No matching tasks'}
+              : 'No tasks in this status'}
           </h3>
           <p className="mt-1 text-xs text-[#667085]">
-            {todayEntries.length === 0
+            {searchQuery.trim()
+              ? 'Try another keyword or clear your search filter.'
+              : todayEntries.length === 0
               ? 'Use the quick-add field above to capture work for today.'
-              : 'Try clearing your search or choosing another status filter.'}
+              : 'Choose another status filter or view all today tasks.'}
           </p>
+          {(searchQuery.trim() && onClearSearch) || statusFilter !== 'all' ? (
+            <div className="mt-3 flex items-center justify-center gap-2">
+              {searchQuery.trim() && onClearSearch && (
+                <button
+                  type="button"
+                  onClick={onClearSearch}
+                  className="rounded-lg border border-[#E4E7EC] bg-white px-3 py-1.5 text-xs font-semibold text-[#1A1F2C] hover:bg-[#F8FAFD] cursor-pointer"
+                >
+                  Clear search
+                </button>
+              )}
+              {statusFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => onStatusFilterChange('all')}
+                  className="rounded-lg border border-[#E4E7EC] bg-white px-3 py-1.5 text-xs font-semibold text-[#1A1F2C] hover:bg-[#F8FAFD] cursor-pointer"
+                >
+                  Show all today
+                </button>
+              )}
+            </div>
+          ) : null}
         </div>
       )}
 

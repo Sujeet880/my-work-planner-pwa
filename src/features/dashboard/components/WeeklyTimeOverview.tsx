@@ -30,13 +30,13 @@ export function WeeklyTimeOverview({
         <span className="text-xs font-medium text-[#7E8B9B]">{weekDateRange}</span>
       </div>
 
-      <div className="mt-4 flex items-end justify-between gap-4">
+      <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
         {/* Left: Total Hours + Active Indicator */}
-        <div>
-          <div className="text-2xl sm:text-3xl font-bold tracking-tight text-[#1A1F2C] tabular-nums-strict">
+        <div className="min-w-0 shrink-0">
+          <div className="whitespace-nowrap text-2xl sm:text-3xl font-bold tracking-tight text-[#1A1F2C] tabular-nums-strict">
             {formatDuration(weekTotalSeconds)}
           </div>
-          <div className="mt-1 flex items-center gap-1 text-xs font-semibold text-[#10B981]">
+          <div className="mt-1 flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#10B981]">
             <span>▲ Active week total</span>
           </div>
         </div>

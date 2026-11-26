@@ -54,6 +54,9 @@ export function ProjectDetailsPage() {
     projects,
     tasks,
     timeEntries,
+    isLoadingData,
+    hasLoadedOnce,
+    dataError,
     refreshData,
     openCreateTaskDrawer,
     openEditTaskDrawer,
@@ -153,6 +156,51 @@ export function ProjectDetailsPage() {
       loadUpdates();
     }
   };
+
+  if (!project && (isLoadingData || !hasLoadedOnce)) {
+    return (
+      <div className="space-y-4">
+        <Link
+          to="/projects"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2F65F6] hover:underline"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Back to Projects</span>
+        </Link>
+        <div className="rounded-[24px] border border-[#E9ECF5] bg-white p-10 text-center" role="status" aria-live="polite">
+          <div className="mx-auto h-7 w-7 animate-spin rounded-full border-2 border-[#2F65F6] border-t-transparent" />
+          <h2 className="mt-3 text-base font-bold text-[#1A1F2C]">Loading project workspace...</h2>
+          <p className="mt-1 text-xs text-[#667085]">Fetching project tasks, updates, and discussions.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!project && dataError) {
+    return (
+      <div className="space-y-4">
+        <Link
+          to="/projects"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2F65F6] hover:underline"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Back to Projects</span>
+        </Link>
+        <div className="rounded-[24px] border border-[#F5C2C7] bg-white p-8">
+          <EmptyState
+            icon={<AlertCircle className="h-6 w-6 text-[#C2414B]" />}
+            title="Could not load project"
+            description={dataError}
+            action={
+              <Button variant="primary" onClick={refreshData}>
+                Retry loading
+              </Button>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
 
   if (!project) {
     return (
