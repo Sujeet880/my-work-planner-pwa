@@ -1,29 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { useDialogAccessibility } from '../../lib/dialogStack';
-import { Modal } from '../ui/Modal';
 import { getLocalDateISO, validateTaskInput, type ValidationErrors } from '../../lib/timeMath';
+import { addDaysISO } from '../../services/dailyPlanning';
 import {
   calculateWorkingDays,
   calculateSchedulePlan,
-  getOccupiedIntervalsForDate,
 } from '../../services/schedulingEngine';
 import type { TaskFormValues, TaskPriority, TaskStatus } from '../../types/models';
 import { Button } from '../ui/Button';
 import { FieldWrapper, Input, Select, Textarea } from '../ui/Field';
+import { Modal } from '../ui/Modal';
 import {
   AlertTriangle,
   Archive,
-  Calendar,
-  CalendarRange,
   CheckCircle2,
-  Clock,
-  Eye,
-  EyeOff,
-  Folder,
-  Layers,
-  Sparkles,
-  Trash2,
+  ChevronDown,
+  ChevronRight,
   X,
 } from 'lucide-react';
 
@@ -53,12 +46,14 @@ function buildInitialValues(
     const isCustom = Boolean(rawOffset && !STANDARD_OFFSETS.includes(rawOffset));
     const isMultiDay = Boolean(
       editingTask.scheduledEndDate &&
-      editingTask.scheduledDate &&
-      editingTask.scheduledEndDate > editingTask.scheduledDate
+        editingTask.scheduledDate &&
+        editingTask.scheduledEndDate > editingTask.scheduledDate
     );
     const dailyHours = editingTask.dailyPlannedMinutes
       ? String(editingTask.dailyPlannedMinutes / 60)
-      : (editingTask.plannedDurationMinutes ? String(editingTask.plannedDurationMinutes / 60) : '4');
+      : editingTask.plannedDurationMinutes
+        ? String(editingTask.plannedDurationMinutes / 60)
+        : '4';
 
     return {
       formValues: {
@@ -76,13 +71,13 @@ function buildInitialValues(
         plannedDurationMinutes: editingTask.plannedDurationMinutes
           ? String(editingTask.plannedDurationMinutes)
           : '',
-        remainingEstimateMinutes: (editingTask as any).remainingEstimateMinutes
-          ? String((editingTask as any).remainingEstimateMinutes)
+        remainingEstimateMinutes: editingTask.remainingEstimateMinutes
+          ? String(editingTask.remainingEstimateMinutes)
           : '',
         reminderOffsetMinutes: rawOffset,
         reminderCustomTime: '09:00',
         syncToGoogleCalendar: Boolean(editingTask.syncToGoogleCalendar),
-        clientVisible: (editingTask as any).clientVisible ?? false,
+        clientVisible: editingTask.clientVisible ?? false,
       },
       isCustom,
       customOffset: isCustom ? rawOffset : '',
@@ -115,6 +110,46 @@ function buildInitialValues(
     isCustom,
     customOffset: isCustom ? initialOffset : '',
   };
+}
+
+function DisclosureSection({
+  title,
+  summary,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  summary: string;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-lg border border-[#E2E8F0] bg-white overflow-hidden">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {open ? (
+            <ChevronDown className="h-4 w-4 text-[#64748B] shrink-0" aria-hidden="true" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-[#64748B] shrink-0" aria-hidden="true" />
+          )}
+          <span className="text-[13px] font-medium text-[#0F172A]">{title}</span>
+        </div>
+        <span className="truncate text-xs text-[#64748B]">{summary}</span>
+      </button>
+      {open && (
+        <div className="border-t border-[#E2E8F0] bg-[#F8FAFC]/50 px-3.5 py-3.5 space-y-3.5">
+          {children}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function TaskFormModal() {
@@ -157,12 +192,18 @@ export function TaskFormModal() {
   >({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+
+  // Progressive disclosure section toggles
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [multiDayOpen, setMultiDayOpen] = useState(false);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [visibilityOpen, setVisibilityOpen] = useState(false);
+
   const parentDialogRef = useRef<HTMLDivElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const keepEditingBtnRef = useRef<HTMLButtonElement>(null);
   const discardingParentRef = useRef(false);
 
-  // Sync state whenever modal opens or editingTask changes
   useEffect(() => {
     if (taskDrawerOpen) {
       const data = buildInitialValues(
@@ -178,6 +219,26 @@ export function TaskFormModal() {
       setErrors({});
       setIsSubmitting(false);
       setShowDiscardConfirm(false);
+
+      // Expand sections automatically when editing existing values that live inside them
+      setDetailsOpen(
+        Boolean(
+          editingTask &&
+            (editingTask.description ||
+              editingTask.priority !== 'medium' ||
+              editingTask.remainingEstimateMinutes ||
+              editingTask.status !== 'todo')
+        )
+      );
+      setMultiDayOpen(Boolean(data.formValues.isMultiDay));
+      setRemindersOpen(
+        Boolean(
+          editingTask &&
+            (editingTask.syncToGoogleCalendar ||
+              editingTask.calendarSyncStatus === 'failed')
+        )
+      );
+      setVisibilityOpen(Boolean(editingTask?.clientVisible));
     }
   }, [
     taskDrawerOpen,
@@ -187,7 +248,6 @@ export function TaskFormModal() {
     defaultCalendarSync,
   ]);
 
-  // Check if form is dirty (has unsaved modifications)
   const isDirty = useMemo(() => {
     return (
       values.title !== initialData.formValues.title ||
@@ -209,7 +269,6 @@ export function TaskFormModal() {
     );
   }, [values, initialData]);
 
-  // Multi-day calculation preview
   const workingDays = useMemo(() => {
     if (
       !values.isMultiDay ||
@@ -285,6 +344,8 @@ export function TaskFormModal() {
 
   const activeProjects = projects.filter((p) => !p.isArchived);
   const selectedProject = projects.find((p) => p.id === values.projectId);
+  const todayIso = getLocalDateISO();
+  const tomorrowIso = addDaysISO(todayIso, 1);
 
   const handleReminderSelectChange = (val: string) => {
     if (val === 'custom') {
@@ -341,7 +402,6 @@ export function TaskFormModal() {
       Object.assign(extendedErrors, validationErrors);
     }
 
-    // Date-only reminder rule: requires explicit reminder time, never midnight
     if (
       values.scheduledDate &&
       !values.scheduledStartTime &&
@@ -361,11 +421,16 @@ export function TaskFormModal() {
 
     if (Object.keys(extendedErrors).length > 0) {
       setErrors(extendedErrors);
+      if (extendedErrors.scheduledEndDate || extendedErrors.dailyPlannedHours) {
+        setMultiDayOpen(true);
+      }
+      if (extendedErrors.reminderCustomTime || extendedErrors.customOffset) {
+        setRemindersOpen(true);
+      }
       return;
     }
 
     setIsSubmitting(true);
-
     try {
       let finalPlannedMinutes = values.plannedDurationMinutes;
       if (values.isMultiDay && workingDays.length > 0) {
@@ -387,10 +452,10 @@ export function TaskFormModal() {
     }
   };
 
-  const priorities: { value: TaskPriority; label: string; activeClass: string }[] = [
-    { value: 'high', label: 'High', activeClass: 'bg-rose-50 text-rose-700 border-rose-200' },
-    { value: 'medium', label: 'Medium', activeClass: 'bg-amber-50 text-amber-700 border-amber-200' },
-    { value: 'low', label: 'Low', activeClass: 'bg-slate-100 text-slate-700 border-slate-300' },
+  const priorities: { value: TaskPriority; label: string }[] = [
+    { value: 'low', label: 'Low' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' },
   ];
 
   const statuses: { value: TaskStatus; label: string }[] = [
@@ -402,9 +467,25 @@ export function TaskFormModal() {
   const isInboxTask = !values.scheduledDate;
   const isDateOnlyTask = Boolean(values.scheduledDate && !values.scheduledStartTime);
 
+  const detailsSummary = [
+    `${values.priority.charAt(0).toUpperCase()}${values.priority.slice(1)} priority`,
+    values.description.trim() ? 'Notes' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const multiDaySummary = values.isMultiDay
+    ? `${workingDays.length} day${workingDays.length === 1 ? '' : 's'} · ${dailyHoursNum}h/day`
+    : 'Single day';
+
+  const remindersSummary = [
+    values.reminderOffsetMinutes ? `${values.reminderOffsetMinutes}m before` : 'No reminder',
+    values.syncToGoogleCalendar && !isInboxTask ? 'Sync on' : 'Sync off',
+  ].join(' · ');
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1F2C]/45 p-3 sm:p-6 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/45 p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="task-modal-title"
@@ -413,24 +494,21 @@ export function TaskFormModal() {
       <div
         ref={parentDialogRef}
         tabIndex={-1}
-        className="w-full max-w-2xl max-h-[90vh] sm:max-h-[85vh] rounded-[24px] border border-white/80 bg-white/95 shadow-[0_24px_60px_rgba(25,45,100,0.18)] backdrop-blur-xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 max-sm:h-full max-sm:max-h-none max-sm:rounded-2xl focus:outline-none"
+        className={`w-full ${
+          values.isMultiDay ? 'max-w-2xl' : 'max-w-[540px]'
+        } h-full sm:h-auto sm:max-h-[88vh] sm:rounded-[14px] border-0 sm:border sm:border-[#CBD5E1] bg-white shadow-[var(--shadow-modal)] flex flex-col overflow-hidden focus:outline-none`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Sticky Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[#E9ECF5] bg-white/80 px-6 py-4.5 backdrop-blur-md shrink-0">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4 border-b border-[#E2E8F0] px-5 py-4 shrink-0">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#2F65F6]/10 text-[#2F65F6]">
-                <Sparkles className="h-4 w-4" />
-              </span>
-              <h2 id="task-modal-title" className="text-lg font-bold text-[#1A1F2C]">
-                {editingTask ? 'Edit Task' : 'Create New Task'}
-              </h2>
-            </div>
-            <p className="mt-1 text-xs text-[#7E8B9B]">
+            <h2 id="task-modal-title" className="text-base font-semibold text-[#0F172A]">
+              {editingTask ? 'Edit task' : 'Create new task'}
+            </h2>
+            <p className="mt-0.5 text-xs text-[#64748B]">
               {editingTask
-                ? 'Update task details, schedule, client visibility, or duration estimate.'
-                : 'Plan your focused work. Leave date empty to save directly to Inbox.'}
+                ? 'Update task essentials, schedule, or collaboration options.'
+                : 'Capture the essentials now; expand sections below if needed.'}
             </p>
           </div>
 
@@ -438,81 +516,179 @@ export function TaskFormModal() {
             type="button"
             onClick={handleSafeClose}
             aria-label="Close dialog"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#7E8B9B] hover:bg-[#F0F2F5] hover:text-[#1A1F2C] transition-colors cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] transition-colors cursor-pointer"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Scrollable Form Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5">
-          <form id="task-modal-form" onSubmit={handleSubmit} className="space-y-6" noValidate>
-            {/* Section 1: Basic Details */}
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#7E8B9B]">
-                <Layers className="h-3.5 w-3.5 text-[#2F65F6]" />
-                <span>Basic Details</span>
+        {/* Single Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-5 py-4">
+          <form id="task-modal-form" onSubmit={handleSubmit} className="space-y-4" noValidate>
+            {/* Essentials */}
+            <FieldWrapper id="task-modal-title-input" label="Task title" required error={errors.title}>
+              <Input
+                ref={titleInputRef}
+                id="task-modal-title-input"
+                name="title"
+                value={values.title}
+                onChange={(e) => {
+                  setValues((v) => ({ ...v, title: e.target.value }));
+                  if (errors.title) setErrors((prev) => ({ ...prev, title: '' }));
+                }}
+                placeholder="e.g., Draft sprint deliverables"
+                hasError={Boolean(errors.title)}
+              />
+            </FieldWrapper>
+
+            <FieldWrapper id="task-modal-project" label="Project">
+              <Select
+                id="task-modal-project"
+                value={values.projectId ?? ''}
+                onChange={(e) =>
+                  setValues((v) => ({
+                    ...v,
+                    projectId: e.target.value || null,
+                    clientVisible: e.target.value ? v.clientVisible : false,
+                  }))
+                }
+              >
+                <option value="">Personal workspace (No project)</option>
+                {activeProjects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </Select>
+            </FieldWrapper>
+
+            {/* Quick Schedule Strip + Date & Single-day Time/Estimate */}
+            <div className="space-y-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[13px] font-medium text-[#0F172A]">Schedule</span>
+                <div className="flex flex-wrap items-center gap-1">
+                  {[
+                    { label: 'Today', date: todayIso },
+                    { label: 'Tomorrow', date: tomorrowIso },
+                    { label: 'Unscheduled', date: '' },
+                  ].map((preset) => {
+                    const active = !values.isMultiDay && values.scheduledDate === preset.date;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          setValues((v) => ({
+                            ...v,
+                            isMultiDay: false,
+                            scheduledEndDate: '',
+                            scheduledDate: preset.date,
+                            scheduledStartTime: preset.date ? v.scheduledStartTime : '',
+                            reminderOffsetMinutes: preset.date ? v.reminderOffsetMinutes : '',
+                          }))
+                        }
+                        className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#2563EB] text-white'
+                            : 'bg-white border border-[#CBD5E1] text-[#475569] hover:bg-[#F1F5F9]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Title */}
-              <FieldWrapper id="task-modal-title-input" label="Task Title" required error={errors.title}>
-                <Input
-                  ref={titleInputRef}
-                  id="task-modal-title-input"
-                  name="title"
-                  value={values.title}
-                  onChange={(e) => {
-                    setValues((v) => ({ ...v, title: e.target.value }));
-                    if (errors.title) setErrors((prev) => ({ ...prev, title: '' }));
-                  }}
-                  placeholder="e.g., Deliver wireframes for client onboarding flow"
-                  hasError={Boolean(errors.title)}
-                  className="h-11 rounded-xl text-sm sm:text-base font-medium shadow-xs"
-                />
-              </FieldWrapper>
+              {!values.isMultiDay && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <FieldWrapper id="task-modal-date" label="Date">
+                    <Input
+                      id="task-modal-date"
+                      type="date"
+                      value={values.scheduledDate}
+                      onChange={(e) => {
+                        const nextDate = e.target.value;
+                        setValues((v) => ({
+                          ...v,
+                          scheduledDate: nextDate,
+                          scheduledStartTime: nextDate ? v.scheduledStartTime : '',
+                          reminderOffsetMinutes: nextDate ? v.reminderOffsetMinutes : '',
+                        }));
+                      }}
+                    />
+                  </FieldWrapper>
 
-              {/* Notes / Description */}
-              <FieldWrapper id="task-modal-description" label="Notes / Description">
+                  <FieldWrapper
+                    id="task-modal-start-time"
+                    label="Start time"
+                    error={errors.scheduledStartTime}
+                    helperText={values.scheduledDate ? 'Optional' : 'Needs date'}
+                  >
+                    <Input
+                      id="task-modal-start-time"
+                      type="time"
+                      disabled={!values.scheduledDate}
+                      value={values.scheduledStartTime}
+                      onChange={(e) => {
+                        setValues((v) => ({ ...v, scheduledStartTime: e.target.value }));
+                        if (errors.scheduledStartTime) {
+                          setErrors((prev) => ({ ...prev, scheduledStartTime: '' }));
+                        }
+                      }}
+                      hasError={Boolean(errors.scheduledStartTime)}
+                    />
+                  </FieldWrapper>
+
+                  <FieldWrapper
+                    id="task-modal-planned-duration"
+                    label="Estimate (min)"
+                    error={errors.plannedDurationMinutes}
+                    helperText="Effort only"
+                  >
+                    <Input
+                      id="task-modal-planned-duration"
+                      type="number"
+                      min={1}
+                      max={1440}
+                      step={5}
+                      placeholder="e.g. 60"
+                      value={values.plannedDurationMinutes}
+                      onChange={(e) => {
+                        setValues((v) => ({ ...v, plannedDurationMinutes: e.target.value }));
+                        if (errors.plannedDurationMinutes) {
+                          setErrors((prev) => ({ ...prev, plannedDurationMinutes: '' }));
+                        }
+                      }}
+                      hasError={Boolean(errors.plannedDurationMinutes)}
+                    />
+                  </FieldWrapper>
+                </div>
+              )}
+            </div>
+
+            {/* Progressive Disclosure: Details & Priority */}
+            <DisclosureSection
+              title="Details & priority"
+              summary={detailsSummary}
+              open={detailsOpen}
+              onToggle={() => setDetailsOpen((o) => !o)}
+            >
+              <FieldWrapper id="task-modal-description" label="Notes / description">
                 <Textarea
                   id="task-modal-description"
                   name="description"
                   value={values.description}
                   onChange={(e) => setValues((v) => ({ ...v, description: e.target.value }))}
-                  placeholder="Add deliverables, meeting context, links, or client requirements..."
-                  className="rounded-xl min-h-[80px] text-sm"
+                  placeholder="Deliverables, meeting notes, links, or requirements…"
                 />
               </FieldWrapper>
 
-              {/* Project & Priority / Status */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <FieldWrapper id="task-modal-project" label="Project / Workspace">
-                  <Select
-                    id="task-modal-project"
-                    value={values.projectId ?? ''}
-                    onChange={(e) =>
-                      setValues((v) => ({
-                        ...v,
-                        projectId: e.target.value || null,
-                        // If project removed, reset clientVisible to false
-                        clientVisible: e.target.value ? v.clientVisible : false,
-                      }))
-                    }
-                    className="h-10 rounded-xl"
-                  >
-                    <option value="">No Project (Personal Workspace)</option>
-                    {activeProjects.map((project) => (
-                      <option key={project.id} value={project.id}>
-                        {project.name}
-                      </option>
-                    ))}
-                  </Select>
-                </FieldWrapper>
-
-                {/* Priority Selector */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <span className="block text-sm font-semibold text-[#1A1F2C]">Priority</span>
+                  <span className="block text-[13px] font-medium text-[#0F172A]">Priority</span>
                   <div
-                    className="grid grid-cols-3 gap-1 rounded-xl border border-[#E9ECF5] bg-[#F8FAFD] p-1"
+                    className="grid grid-cols-3 gap-1 rounded-lg border border-[#E2E8F0] bg-white p-1"
                     role="radiogroup"
                     aria-label="Priority"
                   >
@@ -525,10 +701,10 @@ export function TaskFormModal() {
                           role="radio"
                           aria-checked={selected}
                           onClick={() => setValues((v) => ({ ...v, priority: p.value }))}
-                          className={`h-8 rounded-lg text-xs font-semibold transition-all cursor-pointer border ${
+                          className={`h-8 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                             selected
-                              ? `${p.activeClass} shadow-xs font-bold`
-                              : 'border-transparent text-[#7E8B9B] hover:text-[#1A1F2C]'
+                              ? 'bg-[#EFF6FF] text-[#1D4ED8] font-semibold'
+                              : 'text-[#475569] hover:bg-[#F1F5F9]'
                           }`}
                         >
                           {p.label}
@@ -537,13 +713,31 @@ export function TaskFormModal() {
                     })}
                   </div>
                 </div>
+
+                <FieldWrapper
+                  id="task-modal-remaining-estimate"
+                  label="Remaining estimate (min)"
+                  helperText="Optional manual balance"
+                >
+                  <Input
+                    id="task-modal-remaining-estimate"
+                    type="number"
+                    min={0}
+                    max={1440}
+                    step={5}
+                    placeholder={values.plannedDurationMinutes || 'Optional'}
+                    value={values.remainingEstimateMinutes ?? ''}
+                    onChange={(e) =>
+                      setValues((v) => ({ ...v, remainingEstimateMinutes: e.target.value }))
+                    }
+                  />
+                </FieldWrapper>
               </div>
 
-              {/* Status (shown for existing tasks) */}
               {editingTask && (
-                <div className="space-y-1.5 pt-1">
-                  <span className="block text-sm font-semibold text-[#1A1F2C]">Task Status</span>
-                  <div className="grid grid-cols-3 gap-2">
+                <div className="space-y-1.5">
+                  <span className="block text-[13px] font-medium text-[#0F172A]">Status</span>
+                  <div className="grid grid-cols-3 gap-1 rounded-lg border border-[#E2E8F0] bg-white p-1">
                     {statuses.map((s) => {
                       const isSelected = (values.status ?? 'todo') === s.value;
                       return (
@@ -551,10 +745,10 @@ export function TaskFormModal() {
                           key={s.value}
                           type="button"
                           onClick={() => setValues((v) => ({ ...v, status: s.value }))}
-                          className={`flex items-center justify-center rounded-xl border py-2 text-xs font-semibold transition-all cursor-pointer ${
+                          className={`h-8 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                             isSelected
-                              ? 'border-[#2F65F6] bg-[#EDF2FE] text-[#2F65F6] shadow-xs'
-                              : 'border-[#E9ECF5] bg-white text-[#7E8B9B] hover:border-gray-300 hover:text-[#1A1F2C]'
+                              ? 'bg-[#EFF6FF] text-[#1D4ED8] font-semibold'
+                              : 'text-[#475569] hover:bg-[#F1F5F9]'
                           }`}
                         >
                           {s.label}
@@ -564,18 +758,20 @@ export function TaskFormModal() {
                   </div>
                 </div>
               )}
-            </div>
+            </DisclosureSection>
 
-            {/* Section 2: Schedule & Duration */}
-            <div className="space-y-4 pt-2 border-t border-[#F0F3F9]">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#7E8B9B]">
-                  <Calendar className="h-3.5 w-3.5 text-[#2F65F6]" />
-                  <span>Schedule & Duration</span>
-                </div>
-
-                {/* Scheduling Mode Switcher */}
-                <div className="flex rounded-xl bg-[#F0F3F9] p-1 text-xs font-semibold">
+            {/* Progressive Disclosure: Multi-day Scheduling */}
+            <DisclosureSection
+              title="Multi-day schedule"
+              summary={multiDaySummary}
+              open={multiDayOpen}
+              onToggle={() => setMultiDayOpen((o) => !o)}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-[#475569]">
+                  Allocate repeated daily calendar blocks across a date range.
+                </span>
+                <div className="flex rounded-lg border border-[#CBD5E1] bg-white p-0.5 text-xs font-medium shrink-0">
                   <button
                     type="button"
                     onClick={() =>
@@ -585,10 +781,10 @@ export function TaskFormModal() {
                         scheduledEndDate: '',
                       }))
                     }
-                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-md cursor-pointer ${
                       !values.isMultiDay
-                        ? 'bg-white text-[#1A1F2C] shadow-xs font-bold'
-                        : 'text-[#7E8B9B] hover:text-[#1A1F2C]'
+                        ? 'bg-[#F1F5F9] text-[#0F172A] font-semibold'
+                        : 'text-[#64748B]'
                     }`}
                   >
                     Single Day
@@ -605,145 +801,23 @@ export function TaskFormModal() {
                         scheduledStartTime: v.scheduledStartTime || '09:00',
                       }))
                     }
-                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                    className={`px-2.5 py-1 rounded-md cursor-pointer ${
                       values.isMultiDay
-                        ? 'bg-[#2F65F6] text-white shadow-xs font-bold'
-                        : 'text-[#7E8B9B] hover:text-[#1A1F2C]'
+                        ? 'bg-[#2563EB] text-white font-semibold'
+                        : 'text-[#64748B]'
                     }`}
                   >
-                    <CalendarRange className="h-3.5 w-3.5" />
-                    <span>Multi-Day</span>
+                    Multi-Day
                   </button>
                 </div>
               </div>
 
-              {!values.isMultiDay ? (
-                /* Single Day Scheduling */
-                <>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {/* Scheduled Date */}
-                    <FieldWrapper
-                      id="task-modal-date"
-                      label="Scheduled Date"
-                      helperText="Leave empty to save to Inbox."
-                    >
-                      <Input
-                        id="task-modal-date"
-                        type="date"
-                        value={values.scheduledDate}
-                        onChange={(e) => {
-                          const nextDate = e.target.value;
-                          setValues((v) => ({
-                            ...v,
-                            scheduledDate: nextDate,
-                            scheduledStartTime: nextDate ? v.scheduledStartTime : '',
-                            reminderOffsetMinutes: nextDate ? v.reminderOffsetMinutes : '',
-                          }));
-                          if (nextDate && errors.scheduledStartTime) {
-                            setErrors((prev) => ({ ...prev, scheduledStartTime: '' }));
-                          }
-                        }}
-                        className="h-10 rounded-xl"
-                      />
-                    </FieldWrapper>
-
-                    {/* Start Time */}
-                    <FieldWrapper
-                      id="task-modal-start-time"
-                      label="Start Time (Optional)"
-                      error={errors.scheduledStartTime}
-                      helperText={
-                        values.scheduledDate
-                          ? 'Optional specific start time'
-                          : 'Requires a scheduled date'
-                      }
-                    >
-                      <Input
-                        id="task-modal-start-time"
-                        type="time"
-                        disabled={!values.scheduledDate}
-                        value={values.scheduledStartTime}
-                        onChange={(e) => {
-                          setValues((v) => ({
-                            ...v,
-                            scheduledStartTime: e.target.value,
-                          }));
-                          if (errors.scheduledStartTime) {
-                            setErrors((prev) => ({ ...prev, scheduledStartTime: '' }));
-                          }
-                        }}
-                        hasError={Boolean(errors.scheduledStartTime)}
-                        className="h-10 rounded-xl disabled:opacity-40"
-                      />
-                    </FieldWrapper>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {/* Planned Duration */}
-                    <FieldWrapper
-                      id="task-modal-planned-duration"
-                      label="Planned Duration (minutes)"
-                      error={errors.plannedDurationMinutes}
-                      helperText="Estimated focus effort, e.g. 45, 60, 90 min"
-                    >
-                      <Input
-                        id="task-modal-planned-duration"
-                        type="number"
-                        min={1}
-                        max={1440}
-                        step={5}
-                        placeholder="e.g., 60"
-                        value={values.plannedDurationMinutes}
-                        onChange={(e) => {
-                          setValues((v) => ({
-                            ...v,
-                            plannedDurationMinutes: e.target.value,
-                          }));
-                          if (errors.plannedDurationMinutes) {
-                            setErrors((prev) => ({
-                              ...prev,
-                              plannedDurationMinutes: '',
-                            }));
-                          }
-                        }}
-                        hasError={Boolean(errors.plannedDurationMinutes)}
-                        className="h-10 rounded-xl"
-                      />
-                    </FieldWrapper>
-
-                    {/* Remaining Estimate (for projects or edit mode) */}
-                    <FieldWrapper
-                      id="task-modal-remaining-estimate"
-                      label="Remaining Estimate (minutes)"
-                      helperText="Manual estimate for client progress tracking"
-                    >
-                      <Input
-                        id="task-modal-remaining-estimate"
-                        type="number"
-                        min={0}
-                        max={1440}
-                        step={5}
-                        placeholder={values.plannedDurationMinutes || 'Optional remaining min'}
-                        value={values.remainingEstimateMinutes ?? ''}
-                        onChange={(e) =>
-                          setValues((v) => ({
-                            ...v,
-                            remainingEstimateMinutes: e.target.value,
-                          }))
-                        }
-                        className="h-10 rounded-xl"
-                      />
-                    </FieldWrapper>
-                  </div>
-                </>
-              ) : (
-                /* Multi-Day Scheduling */
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {/* Start Date */}
+              {values.isMultiDay && (
+                <div className="space-y-3 pt-1">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <FieldWrapper
                       id="task-modal-start-date"
-                      label="Start Date"
+                      label="Start date"
                       required
                       error={errors.scheduledDate}
                     >
@@ -766,14 +840,12 @@ export function TaskFormModal() {
                           }
                         }}
                         hasError={Boolean(errors.scheduledDate)}
-                        className="h-10 rounded-xl"
                       />
                     </FieldWrapper>
 
-                    {/* End Date */}
                     <FieldWrapper
                       id="task-modal-end-date"
-                      label="End Date"
+                      label="End date"
                       required
                       error={errors.scheduledEndDate}
                     >
@@ -783,28 +855,20 @@ export function TaskFormModal() {
                         min={values.scheduledDate}
                         value={values.scheduledEndDate || ''}
                         onChange={(e) => {
-                          setValues((v) => ({
-                            ...v,
-                            scheduledEndDate: e.target.value,
-                          }));
+                          setValues((v) => ({ ...v, scheduledEndDate: e.target.value }));
                           if (errors.scheduledEndDate) {
                             setErrors((prev) => ({ ...prev, scheduledEndDate: '' }));
                           }
                         }}
                         hasError={Boolean(errors.scheduledEndDate)}
-                        className="h-10 rounded-xl"
                       />
                     </FieldWrapper>
-                  </div>
 
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {/* Daily Planned Effort (hours) */}
                     <FieldWrapper
                       id="task-modal-daily-hours"
-                      label="Daily Planned Effort (hours)"
+                      label="Daily allocation (hours)"
                       required
                       error={errors.dailyPlannedHours}
-                      helperText="Target hours allocated per working day"
                     >
                       <Input
                         id="task-modal-daily-hours"
@@ -812,55 +876,37 @@ export function TaskFormModal() {
                         min={0.5}
                         max={16}
                         step={0.5}
-                        placeholder="e.g., 4"
                         value={values.dailyPlannedHours || '4'}
                         onChange={(e) => {
-                          setValues((v) => ({
-                            ...v,
-                            dailyPlannedHours: e.target.value,
-                          }));
+                          setValues((v) => ({ ...v, dailyPlannedHours: e.target.value }));
                           if (errors.dailyPlannedHours) {
                             setErrors((prev) => ({ ...prev, dailyPlannedHours: '' }));
                           }
                         }}
                         hasError={Boolean(errors.dailyPlannedHours)}
-                        className="h-10 rounded-xl"
                       />
                     </FieldWrapper>
 
-                    {/* Preferred Daily Start Time */}
-                    <FieldWrapper
-                      id="task-modal-preferred-start-time"
-                      label="Preferred Start Time"
-                      helperText="Default time for daily calendar blocks"
-                    >
+                    <FieldWrapper id="task-modal-preferred-start-time" label="Preferred start time">
                       <Input
                         id="task-modal-preferred-start-time"
                         type="time"
                         value={values.scheduledStartTime || '09:00'}
                         onChange={(e) =>
-                          setValues((v) => ({
-                            ...v,
-                            scheduledStartTime: e.target.value,
-                          }))
+                          setValues((v) => ({ ...v, scheduledStartTime: e.target.value }))
                         }
-                        className="h-10 rounded-xl"
                       />
                     </FieldWrapper>
                   </div>
 
-                  {/* Skip Weekends Option */}
-                  <div className="flex items-center justify-between rounded-xl border border-[#E9ECF5] bg-[#F8FAFD] p-3.5">
-                    <div className="space-y-0.5">
-                      <label
-                        htmlFor="task-modal-skip-weekends"
-                        className="text-xs font-semibold text-[#1A1C20] cursor-pointer block"
-                      >
-                        Skip Weekends (Saturday & Sunday)
-                      </label>
-                      <p className="text-[11px] text-[#7E8B9B]">
-                        When enabled, only Monday through Friday are scheduled as working days.
-                      </p>
+                  <label className="flex items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white p-3 cursor-pointer">
+                    <div>
+                      <span className="text-xs font-medium text-[#0F172A] block">
+                        Skip weekends (Saturday &amp; Sunday)
+                      </span>
+                      <span className="text-xs text-[#64748B]">
+                        Schedule only Monday through Friday.
+                      </span>
                     </div>
                     <input
                       id="task-modal-skip-weekends"
@@ -869,89 +915,59 @@ export function TaskFormModal() {
                       onChange={(e) =>
                         setValues((v) => ({ ...v, includeWeekends: !e.target.checked }))
                       }
-                      className="h-4 w-4 rounded border-gray-300 text-[#2F65F6] focus:ring-[#2F65F6] cursor-pointer"
+                      className="h-4 w-4 rounded border-[#CBD5E1] text-[#2563EB] focus:ring-[#2563EB]"
                     />
-                  </div>
+                  </label>
 
-                  {/* Live Calculation & Feasibility Banner */}
                   {values.scheduledDate &&
                     values.scheduledEndDate &&
                     values.scheduledEndDate >= values.scheduledDate && (
-                      <div className="rounded-xl border border-[#DDE7FD] bg-[#EDF2FE]/60 p-4 text-xs">
-                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                          <span className="font-bold text-[#1A1F2C] flex items-center gap-1.5">
-                            <CalendarRange className="h-4 w-4 text-[#2F65F6]" />
-                            <span>Calculated Workload Allocation</span>
+                      <div className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] p-3 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between font-medium text-[#0F172A]">
+                          <span>
+                            {workingDays.length} working day{workingDays.length === 1 ? '' : 's'} ×{' '}
+                            {dailyHoursNum}h/day
                           </span>
-                          <span className="font-bold text-[#2F65F6] text-sm tabular-nums-strict">
-                            {totalCalculatedHours} hrs total ({totalCalculatedMinutes} min)
+                          <span className="font-semibold text-[#1D4ED8] tabular-nums-strict">
+                            {totalCalculatedHours}h total ({totalCalculatedMinutes} min)
                           </span>
                         </div>
-                        <p className="mt-1 text-[#4A5568]">
-                          {workingDays.length} working day{workingDays.length === 1 ? '' : 's'} ×{' '}
-                          {dailyHoursNum}h/day ={' '}
-                          <strong className="text-[#1A1F2C]">
-                            {totalCalculatedHours} total planned hours
-                          </strong>{' '}
-                          allocated across separate daily calendar blocks.
-                        </p>
-
-                        {/* Live Schedule Feasibility & Conflict Check */}
                         {schedulePlanPreview && (
-                          <div className="mt-3 pt-2.5 border-t border-[#DDE7FD]/80">
-                            {schedulePlanPreview.conflicts.some((c) => c.conflictType === 'insufficient_time') ? (
-                              <div className="flex items-start gap-2 text-rose-700">
-                                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                                <span>
-                                  {schedulePlanPreview.conflicts.find((c) => c.conflictType === 'insufficient_time')?.message ||
-                                    `Daily effort (${dailyHoursNum}h) exceeds available working hours. Please reduce daily hours.`}
-                                </span>
-                              </div>
-                            ) : schedulePlanPreview.hasConflict ? (
-                              <div className="flex items-start gap-2 text-amber-800">
-                                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
-                                <div>
-                                  <span className="font-semibold">
-                                    Time overlap detected on preferred start time.
-                                  </span>
-                                  <p className="mt-0.5 text-[11px] text-amber-700">
-                                    {schedulePlanPreview.conflicts[0]?.suggestedSlot
-                                      ? `Overlaps with existing scheduled event on ${schedulePlanPreview.conflicts[0].date}. Suggested alternate slot: ${schedulePlanPreview.conflicts[0].suggestedSlot.startTime} – ${schedulePlanPreview.conflicts[0].suggestedSlot.endTime}.`
-                                      : 'Blocks will be assigned to next available working slots.'}
-                                  </p>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="flex items-center gap-1.5 text-emerald-700 font-medium">
-                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                                <span>
-                                  All {workingDays.length} daily time blocks fit cleanly into your
-                                  working schedule.
-                                </span>
-                              </div>
-                            )}
-                          </div>
+                          schedulePlanPreview.conflicts.some((c) => c.conflictType === 'insufficient_time') ? (
+                            <p className="text-[#B91C1C]">
+                              {schedulePlanPreview.conflicts.find((c) => c.conflictType === 'insufficient_time')?.message}
+                            </p>
+                          ) : schedulePlanPreview.hasConflict ? (
+                            <p className="text-[#92400E]">
+                              Overlap detected on preferred start time; blocks will use next available working hours.
+                            </p>
+                          ) : (
+                            <p className="inline-flex items-center gap-1 text-[#15803D] font-medium">
+                              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Fits cleanly within working hours.</span>
+                            </p>
+                          )
                         )}
                       </div>
                     )}
                 </div>
               )}
-            </div>
+            </DisclosureSection>
 
-            {/* Section 3: Reminders */}
-            <div className="space-y-4 pt-2 border-t border-[#F0F3F9]">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#7E8B9B]">
-                <Clock className="h-3.5 w-3.5 text-[#2F65F6]" />
-                <span>Reminder Notification</span>
-              </div>
-
+            {/* Progressive Disclosure: Reminders & Google Calendar */}
+            <DisclosureSection
+              title="Reminders & Google Calendar"
+              summary={remindersSummary}
+              open={remindersOpen}
+              onToggle={() => setRemindersOpen((o) => !o)}
+            >
               <FieldWrapper
                 id="task-modal-reminder"
-                label="Task Reminder"
+                label="Reminder"
                 helperText={
                   isInboxTask
-                    ? 'Reminders require a scheduled date'
-                    : 'Pushes notification to device'
+                    ? 'Set a scheduled date above to enable reminders.'
+                    : 'Notifies your enabled devices.'
                 }
               >
                 <Select
@@ -959,7 +975,6 @@ export function TaskFormModal() {
                   disabled={isInboxTask}
                   value={isCustomOffset ? 'custom' : values.reminderOffsetMinutes}
                   onChange={(e) => handleReminderSelectChange(e.target.value)}
-                  className="h-10 rounded-xl disabled:opacity-40"
                 >
                   <option value="">No reminder</option>
                   <option value="0">At start time (0 min)</option>
@@ -968,207 +983,190 @@ export function TaskFormModal() {
                   <option value="15">15 minutes before (Default)</option>
                   <option value="30">30 minutes before</option>
                   <option value="60">1 hour before (60 min)</option>
-                  <option value="custom">Custom offset...</option>
+                  <option value="custom">Custom offset…</option>
                 </Select>
               </FieldWrapper>
 
-              {/* Custom Offset Input */}
               {isCustomOffset && !isInboxTask && (
                 <FieldWrapper
                   id="task-modal-custom-offset"
-                  label="Custom Reminder Offset (minutes before)"
+                  label="Custom offset (minutes before)"
                   error={errors.customOffset}
-                  helperText="Enter minutes before start time to trigger reminder."
                 >
                   <Input
                     id="task-modal-custom-offset"
                     type="number"
                     min={0}
                     max={1440}
-                    placeholder="e.g., 45"
+                    placeholder="e.g. 45"
                     value={customOffsetMinutes}
                     onChange={(e) => handleCustomOffsetChange(e.target.value)}
                     hasError={Boolean(errors.customOffset)}
-                    className="h-10 rounded-xl"
                   />
                 </FieldWrapper>
               )}
 
-              {/* Explicit Reminder Time for Date-Only Tasks */}
               {isDateOnlyTask && values.reminderOffsetMinutes && (
-                <div className="rounded-xl border border-[#EDF2FE] bg-[#F8FAFD] p-3.5 space-y-2">
-                  <FieldWrapper
+                <FieldWrapper
+                  id="task-modal-date-only-reminder-time"
+                  label="Reminder time"
+                  error={errors.reminderCustomTime}
+                  helperText="Date-only tasks require an explicit reminder time."
+                >
+                  <Input
                     id="task-modal-date-only-reminder-time"
-                    label="Reminder Time (Explicit time required)"
-                    error={errors.reminderCustomTime}
-                    helperText="Date-only tasks require an explicit time (never defaults to midnight)."
-                  >
-                    <Input
-                      id="task-modal-date-only-reminder-time"
-                      type="time"
-                      value={values.reminderCustomTime || '09:00'}
-                      onChange={(e) => {
-                        setValues((v) => ({ ...v, reminderCustomTime: e.target.value }));
-                        if (errors.reminderCustomTime) {
-                          setErrors((prev) => ({ ...prev, reminderCustomTime: '' }));
-                        }
-                      }}
-                      hasError={Boolean(errors.reminderCustomTime)}
-                      className="h-10 rounded-xl bg-white"
-                    />
-                  </FieldWrapper>
-                </div>
+                    type="time"
+                    value={values.reminderCustomTime || '09:00'}
+                    onChange={(e) => {
+                      setValues((v) => ({ ...v, reminderCustomTime: e.target.value }));
+                      if (errors.reminderCustomTime) {
+                        setErrors((prev) => ({ ...prev, reminderCustomTime: '' }));
+                      }
+                    }}
+                    hasError={Boolean(errors.reminderCustomTime)}
+                  />
+                </FieldWrapper>
               )}
-            </div>
 
-            {/* Section 4: Collaboration & Additional Options */}
-            <div className="space-y-4 pt-2 border-t border-[#F0F3F9]">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#7E8B9B]">
-                <Folder className="h-3.5 w-3.5 text-[#2F65F6]" />
-                <span>Collaboration & Synchronization</span>
-              </div>
-
-              {/* Client Visibility Control */}
-              <div className="rounded-xl border border-[#E9ECF5] bg-[#F8FAFD] p-4 transition-all">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      {values.clientVisible ? (
-                        <Eye className="h-4 w-4 text-[#2F65F6]" />
-                      ) : (
-                        <EyeOff className="h-4 w-4 text-[#7E8B9B]" />
-                      )}
-                      <span className="text-xs font-bold text-[#1A1F2C]">
-                        Client Portal Visibility
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#7E8B9B]">
-                      {values.projectId
-                        ? values.clientVisible
-                          ? 'Visible to invited clients in this shared project.'
-                          : 'Internal Only — hidden from invited clients.'
-                        : 'Assign this task to a shared project to enable client visibility.'}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center rounded-lg border border-[#E9ECF5] bg-white p-0.5 shadow-2xs">
-                    <button
-                      type="button"
-                      disabled={!values.projectId}
-                      onClick={() => setValues((v) => ({ ...v, clientVisible: false }))}
-                      className={`px-3 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                        !values.clientVisible
-                          ? 'bg-[#1A1F2C] text-white shadow-xs'
-                          : 'text-[#7E8B9B] hover:text-[#1A1F2C]'
-                      }`}
-                    >
-                      Internal Only
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!values.projectId}
-                      onClick={() => setValues((v) => ({ ...v, clientVisible: true }))}
-                      className={`px-3 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                        values.clientVisible
-                          ? 'bg-[#2F65F6] text-white shadow-xs'
-                          : 'text-[#7E8B9B] hover:text-[#1A1F2C]'
-                      }`}
-                    >
-                      Visible to Client
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Google Calendar Sync (C02 accurate capability & sync state disclosure) */}
-              <div className="flex items-start justify-between gap-3 rounded-xl border border-[#EDF2FE] bg-[#F8FAFD] p-3.5">
-                <div className="space-y-1 pr-2 min-w-0">
+              {/* Google Calendar Sync */}
+              <div className="flex items-start justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white p-3">
+                <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <label htmlFor="task-modal-sync-calendar" className="text-xs font-semibold text-[#1A1C20] cursor-pointer">
+                    <label
+                      htmlFor="task-modal-sync-calendar"
+                      className="text-xs font-medium text-[#0F172A] cursor-pointer"
+                    >
                       Sync to Google Calendar
                     </label>
                     <span
-                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        calendarConnection.status === 'needs_reauth' || calendarConnection.status === 'error'
-                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                      className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                        calendarConnection.status === 'needs_reauth' ||
+                        calendarConnection.status === 'error'
+                          ? 'bg-[#FEF3C7] text-[#92400E]'
                           : calendarConnection.isConnected
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-slate-100 text-[#667085] border border-[#E4E7EC]'
+                            ? 'bg-[#DCFCE7] text-[#15803D]'
+                            : 'bg-[#F1F5F9] text-[#475569]'
                       }`}
                     >
                       {calendarConnection.status === 'needs_reauth'
                         ? 'Needs reconnect'
                         : calendarConnection.status === 'error'
-                        ? 'Sync issue'
-                        : calendarConnection.isConnected
-                        ? 'Connected'
-                        : 'Not connected'}
+                          ? 'Sync issue'
+                          : calendarConnection.isConnected
+                            ? 'Connected'
+                            : 'Not connected'}
                     </span>
-                    {editingTask?.syncToGoogleCalendar && editingTask.calendarSyncStatus && editingTask.calendarSyncStatus !== 'not_synced' && (
-                      <span
-                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          editingTask.calendarSyncStatus === 'failed'
-                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                    {editingTask?.syncToGoogleCalendar &&
+                      editingTask.calendarSyncStatus &&
+                      editingTask.calendarSyncStatus !== 'not_synced' && (
+                        <span
+                          className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                            editingTask.calendarSyncStatus === 'failed'
+                              ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                              : editingTask.calendarSyncStatus === 'pending'
+                                ? 'bg-[#FEF3C7] text-[#92400E]'
+                                : 'bg-[#DBEAFE] text-[#1D4ED8]'
+                          }`}
+                        >
+                          {editingTask.calendarSyncStatus === 'failed'
+                            ? 'Sync failed'
                             : editingTask.calendarSyncStatus === 'pending'
-                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                            : 'bg-[#EDF2FE] text-[#2F65F6] border border-[#2F65F6]/20'
-                        }`}
-                      >
-                        {editingTask.calendarSyncStatus === 'failed'
-                          ? 'Sync failed'
-                          : editingTask.calendarSyncStatus === 'pending'
-                          ? 'Pending sync'
-                          : 'Synced'}
-                      </span>
-                    )}
+                              ? 'Pending sync'
+                              : 'Synced'}
+                        </span>
+                      )}
                   </div>
-                  <p className="text-[11px] text-[#7E8B9B]">
+                  <p className="text-xs text-[#64748B]">
                     {isInboxTask
                       ? 'Unscheduled tasks cannot sync to Google Calendar.'
                       : !calendarConnection.isConnected
-                      ? 'Connect Google Calendar in Settings → Google Calendar to sync scheduled tasks.'
-                      : values.isMultiDay
-                      ? 'Syncs allocated multi-day calendar blocks one-way to your connected Google Calendar.'
-                      : values.scheduledStartTime
-                      ? `Syncs as a timed event (${values.scheduledStartTime}) to ${calendarConnection.accountEmail || 'Google Calendar'}.`
-                      : `Syncs as an All-day event (no specific start time set) to ${calendarConnection.accountEmail || 'Google Calendar'}.`}
+                        ? 'Connect Google Calendar in Settings → Google Calendar to sync scheduled tasks.'
+                        : values.isMultiDay
+                          ? 'Syncs allocated multi-day calendar blocks one-way to Google Calendar.'
+                          : values.scheduledStartTime
+                            ? `Syncs as a timed event (${values.scheduledStartTime}) to ${
+                                calendarConnection.accountEmail || 'Google Calendar'
+                              }.`
+                            : `Syncs as an All-day event (no specific start time set) to ${
+                                calendarConnection.accountEmail || 'Google Calendar'
+                              }.`}
                   </p>
                 </div>
                 <input
                   id="task-modal-sync-calendar"
                   type="checkbox"
-                  disabled={isInboxTask || (!calendarConnection.isConnected && !values.syncToGoogleCalendar)}
+                  disabled={
+                    isInboxTask ||
+                    (!calendarConnection.isConnected && !values.syncToGoogleCalendar)
+                  }
                   checked={!isInboxTask && values.syncToGoogleCalendar}
-                  onChange={(e) => setValues((v) => ({ ...v, syncToGoogleCalendar: e.target.checked }))}
-                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300 text-[#2F65F6] focus:ring-[#2F65F6] cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                  onChange={(e) =>
+                    setValues((v) => ({ ...v, syncToGoogleCalendar: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CBD5E1] text-[#2563EB] focus:ring-[#2563EB] cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
                 />
               </div>
+            </DisclosureSection>
 
-              {/* Contextual notice for Inbox tasks */}
-              {isInboxTask && (
-                <p className="text-xs text-[#7E8B9B] bg-[#F8FAFD] border border-[#E9ECF5] rounded-xl p-3">
-                  💡 This task is unscheduled and will be saved to your <strong>Inbox</strong>. Reminders will be disabled until a scheduled date is set.
-                </p>
-              )}
-            </div>
+            {/* Progressive Disclosure: Client Visibility (shown only when project selected) */}
+            {values.projectId && (
+              <DisclosureSection
+                title="Client visibility"
+                summary={values.clientVisible ? 'Visible to client' : 'Internal only'}
+                open={visibilityOpen}
+                onToggle={() => setVisibilityOpen((o) => !o)}
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-xs text-[#475569]">
+                    {selectedProject
+                      ? `Control whether invited clients on "${selectedProject.name}" can view this task.`
+                      : 'Choose whether invited clients can view this task.'}
+                  </p>
+                  <div className="flex items-center rounded-lg border border-[#CBD5E1] bg-white p-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setValues((v) => ({ ...v, clientVisible: false }))}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer ${
+                        !values.clientVisible
+                          ? 'bg-[#0F172A] text-white'
+                          : 'text-[#475569]'
+                      }`}
+                    >
+                      Internal only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setValues((v) => ({ ...v, clientVisible: true }))}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer ${
+                        values.clientVisible
+                          ? 'bg-[#2563EB] text-white'
+                          : 'text-[#475569]'
+                      }`}
+                    >
+                      Visible to client
+                    </button>
+                  </div>
+                </div>
+              </DisclosureSection>
+            )}
           </form>
         </div>
 
         {/* Sticky Footer */}
-        <div className="flex items-center justify-between gap-3 border-t border-[#E9ECF5] bg-[#F8FAFD] px-6 py-4 shrink-0">
+        <div className="flex items-center justify-between gap-3 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5 shrink-0">
           <div>
             {editingTask ? (
               <Button
-                variant="secondary"
+                variant="destructive"
+                size="sm"
                 type="button"
                 onClick={() => {
                   closeTaskDrawer();
                   requestDeleteTask(editingTask);
                 }}
-                className="gap-1.5 text-amber-700 border-amber-200 hover:bg-amber-50"
               >
-                <Archive className="h-4 w-4 text-amber-600" />
-                <span>Move to Archive</span>
+                <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Move to archive</span>
               </Button>
             ) : (
               <Button variant="ghost" onClick={handleSafeClose} disabled={isSubmitting}>
@@ -1188,13 +1186,13 @@ export function TaskFormModal() {
               type="submit"
               form="task-modal-form"
               disabled={isSubmitting}
-              className="px-6 shadow-sm"
+              loading={isSubmitting}
             >
               {isSubmitting
-                ? 'Saving...'
+                ? 'Saving…'
                 : editingTask
-                ? 'Save Changes'
-                : 'Create Task'}
+                  ? 'Save changes'
+                  : 'Create task'}
             </Button>
           </div>
         </div>
@@ -1207,24 +1205,24 @@ export function TaskFormModal() {
           discardingParentRef.current = false;
           setShowDiscardConfirm(false);
         }}
-        title="Discard Changes?"
+        title="Discard changes?"
         description="You have unsaved changes that will be lost if you close now."
         maxWidthClass="max-w-sm"
         zIndexClass="z-[60]"
         initialFocusRef={keepEditingBtnRef}
         restoreFocusOnClose={!discardingParentRef.current}
         footer={
-          <div className="flex w-full items-center justify-end gap-2.5">
+          <div className="flex w-full items-center justify-end gap-2">
             <Button
               ref={keepEditingBtnRef}
-              variant="ghost"
+              variant="secondary"
               size="sm"
               onClick={() => {
                 discardingParentRef.current = false;
                 setShowDiscardConfirm(false);
               }}
             >
-              Keep Editing
+              Keep editing
             </Button>
             <Button
               variant="destructive"
@@ -1235,14 +1233,14 @@ export function TaskFormModal() {
                 closeTaskDrawer();
               }}
             >
-              Discard &amp; Close
+              Discard &amp; close
             </Button>
           </div>
         }
       >
-        <div className="flex items-center gap-3 rounded-xl border border-amber-100 bg-amber-50/70 p-3.5 text-xs text-amber-900">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-          <span>Your unsaved edits will be discarded. Select Keep Editing to continue working on this task.</span>
+        <div className="flex items-start gap-2.5 rounded-lg border border-[#FDE68A] bg-[#FEF3C7] p-3 text-xs text-[#92400E]">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>Your unsaved edits will be discarded. Select Keep editing to continue.</span>
         </div>
       </Modal>
     </div>

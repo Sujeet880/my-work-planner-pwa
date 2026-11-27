@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell, Plus, Search, X } from 'lucide-react';
+import { Button } from '../../../components/ui/Button';
 
 export interface DashboardHeaderProps {
-  greeting: string;
   formattedDate: string;
   searchQuery: string;
   onSearchChange: (query: string) => void;
@@ -12,7 +12,6 @@ export interface DashboardHeaderProps {
 }
 
 export function DashboardHeader({
-  greeting,
   formattedDate,
   searchQuery,
   onSearchChange,
@@ -44,16 +43,16 @@ export function DashboardHeader({
     <div className="space-y-3">
       <header className="flex items-start justify-between gap-3 sm:items-center">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-[#1A1F2C] sm:text-3xl">
-            {greeting}
+          <h1 className="text-2xl font-semibold tracking-tight text-[#0F172A] sm:text-[28px] sm:leading-9">
+            Today
           </h1>
-          <p className="mt-1 text-sm font-medium text-[#667085]">
+          <p className="mt-0.5 text-[13px] text-[#64748B]">
             {formattedDate}
           </p>
         </div>
 
         {/* Toolbar Controls — single global New task on mobile lives in AppShell */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <Link
             to="/inbox"
             aria-label={
@@ -66,16 +65,16 @@ export function DashboardHeader({
                 ? `${unreadNotificationCount} unread client ${unreadNotificationCount === 1 ? 'message' : 'messages'}`
                 : 'Open Client Inbox'
             }
-            className={`relative flex h-10 items-center justify-center gap-1.5 rounded-xl border px-2.5 sm:px-3 transition-all ${
+            className={`inline-flex h-9.5 items-center justify-center gap-1.5 rounded-lg border px-2.5 sm:px-3 text-[13px] font-medium transition-colors ${
               hasUnread
-                ? 'border-[#2F65F6]/30 bg-[#EDF2FE] text-[#2F65F6] hover:bg-[#DDE7FD]'
-                : 'border-[#E4E7EC] bg-white text-[#667085] hover:bg-[#F8FAFD] hover:text-[#1A1F2C]'
+                ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8] hover:bg-[#DBEAFE]'
+                : 'border-[#CBD5E1] bg-white text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
             }`}
           >
             <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline text-xs font-semibold">Inbox</span>
+            <span className="hidden sm:inline">Inbox</span>
             {hasUnread && (
-              <span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-[#2F65F6] px-1.5 text-[10px] font-bold text-white tabular-nums-strict">
+              <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md bg-[#2563EB] px-1.5 text-[11px] font-semibold text-white tabular-nums-strict">
                 {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
               </span>
             )}
@@ -85,35 +84,35 @@ export function DashboardHeader({
             ref={searchToggleRef}
             type="button"
             onClick={handleToggleSearch}
-            aria-label={searchOpen ? 'Close task search' : 'Search tasks'}
+            aria-label={searchOpen ? 'Close task search' : 'Search today tasks'}
             aria-expanded={searchOpen}
-            className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-all cursor-pointer ${
+            className={`flex h-9.5 w-9.5 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
               searchOpen || searchQuery
-                ? 'border-[#2F65F6] bg-[#EDF2FE] text-[#2F65F6]'
-                : 'border-[#E4E7EC] bg-white text-[#667085] hover:bg-[#F8FAFD] hover:text-[#1A1F2C]'
+                ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                : 'border-[#CBD5E1] bg-white text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
             }`}
           >
             <Search className="h-4 w-4" aria-hidden="true" />
           </button>
 
           {/* Desktop Primary Action Button */}
-          <button
-            type="button"
+          <Button
+            variant="primary"
             onClick={onNewTask}
             aria-label="Create new task"
-            className="hidden lg:inline-flex items-center gap-2 rounded-full bg-[#2F65F6] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#2554DB] cursor-pointer active:scale-95"
+            className="hidden lg:inline-flex"
           >
-            <Plus className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+            <Plus className="h-4 w-4 stroke-[2.25]" aria-hidden="true" />
             <span>New task</span>
-          </button>
+          </Button>
         </div>
       </header>
 
       {/* Expandable Inline Search Bar */}
       {searchOpen && (
-        <div className="rounded-2xl border border-[#E4E7EC] bg-white p-2 shadow-xs">
-          <div className="flex items-center gap-2 px-3">
-            <Search className="h-4 w-4 text-[#667085] shrink-0" aria-hidden="true" />
+        <div className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 shadow-[var(--shadow-card)] focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#2563EB]/15">
+          <div className="flex items-center gap-2">
+            <Search className="h-4 w-4 text-[#64748B] shrink-0" aria-hidden="true" />
             <input
               ref={searchInputRef}
               type="search"
@@ -128,7 +127,7 @@ export function DashboardHeader({
               }}
               placeholder="Filter today and overdue tasks..."
               aria-label="Filter today and overdue tasks"
-              className="h-9 flex-1 bg-transparent text-sm text-[#1A1F2C] placeholder:text-[#98A2B3] focus:outline-none"
+              className="h-8 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none"
             />
             {searchQuery ? (
               <button
@@ -138,7 +137,7 @@ export function DashboardHeader({
                   searchInputRef.current?.focus();
                 }}
                 aria-label="Clear search"
-                className="rounded-lg px-2 py-1 text-xs font-semibold text-[#667085] hover:bg-[#F0F2F5] hover:text-[#1A1F2C] cursor-pointer"
+                className="rounded-md px-2 py-1 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
               >
                 Clear
               </button>
@@ -150,7 +149,7 @@ export function DashboardHeader({
                   searchToggleRef.current?.focus();
                 }}
                 aria-label="Close search"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-[#667085] hover:bg-[#F0F2F5] hover:text-[#1A1F2C] cursor-pointer"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>

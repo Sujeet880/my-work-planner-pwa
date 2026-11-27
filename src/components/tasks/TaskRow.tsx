@@ -6,13 +6,11 @@ import {
   CalendarRange,
   Check,
   ExternalLink,
-  Folder,
   MoreHorizontal,
   Pause,
   Pencil,
   Play,
   RotateCcw,
-  Trash2,
 } from 'lucide-react';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import {
@@ -21,7 +19,14 @@ import {
   getLocalDateISO,
   isTaskOverdue,
 } from '../../lib/timeMath';
-import type { ActiveTimerState, Profile, Project, Task, TaskCalendarBlock, TimeEntry } from '../../types/models';
+import type {
+  ActiveTimerState,
+  Profile,
+  Project,
+  Task,
+  TaskCalendarBlock,
+  TimeEntry,
+} from '../../types/models';
 import { formatTimeDisplay } from '../../services/dailyPlanning';
 import { PriorityBadge, StatusBadge } from '../ui/Badges';
 
@@ -36,6 +41,8 @@ export interface TaskRowProps {
   onPauseTimer: () => void;
   onEditTask: (task: Task) => void;
   compact?: boolean;
+  /** Render inside a shared bordered list container (divided rows) instead of an isolated card */
+  divided?: boolean;
   /** Blocks specifically on the current context date (e.g. Today or Upcoming next date) */
   contextBlocks?: TaskCalendarBlock[];
   contextDurationMinutes?: number | null;
@@ -56,6 +63,7 @@ export function TaskRow({
   onPauseTimer,
   onEditTask,
   compact = false,
+  divided = false,
   contextBlocks,
   contextDurationMinutes,
   hasNoTimeSet,
@@ -75,8 +83,17 @@ export function TaskRow({
         setMenuOpen(false);
       }
     };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
   }, [menuOpen]);
 
   const todayIso = workspaceTodayIso || getLocalDateISO();
@@ -98,20 +115,13 @@ export function TaskRow({
   const liveActualSeconds = calculateLiveActualSeconds(timeEntries, activeTimer, task.id, nowMs);
   const effectivePlannedMinutes =
     contextDurationMinutes !== undefined ? contextDurationMinutes : task.plannedDurationMinutes;
-  const plannedLabel = effectivePlannedMinutes
-    ? formatDuration(effectivePlannedMinutes * 60)
-    : '—';
+  const plannedLabel = effectivePlannedMinutes ? formatDuration(effectivePlannedMinutes * 60) : null;
   const actualLabel = formatDuration(liveActualSeconds);
 
   const isMultiDay = Boolean(
-    task.scheduledEndDate &&
-    task.scheduledDate &&
-    task.scheduledEndDate > task.scheduledDate
+    task.scheduledEndDate && task.scheduledDate && task.scheduledEndDate > task.scheduledDate
   );
-
-  const dailyHours = task.dailyPlannedMinutes
-    ? `${task.dailyPlannedMinutes / 60}h/day`
-    : '';
+  const dailyHours = task.dailyPlannedMinutes ? `${task.dailyPlannedMinutes / 60}h/day` : '';
 
   const scheduleText =
     contextBlocks && contextBlocks.length > 0
@@ -123,111 +133,130 @@ export function TaskRow({
           ? task.scheduledStartTime
             ? `Today · ${formatTimeDisplay(task.scheduledStartTime, timeFormat)}`
             : hasNoTimeSet
-              ? 'Today · No time set'
+              ? 'No time set'
               : 'Today'
           : task.scheduledStartTime
             ? `${task.scheduledDate} · ${formatTimeDisplay(task.scheduledStartTime, timeFormat)}`
             : `${task.scheduledDate} · No time set`
         : 'Unscheduled';
 
-  return (
-    <div
-      className={`group relative flex items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 transition-all ${
+  const containerClass = divided
+    ? `group relative flex items-center justify-between gap-3 px-4 py-3 transition-colors ${
+        isThisTaskActive ? 'bg-[#EFF6FF]' : 'bg-white hover:bg-[#F8FAFC]'
+      }`
+    : `group relative flex items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors ${
         isThisTaskActive
-          ? 'border-[#2F65F6]/40 bg-[#EDF2FE]/40 shadow-xs'
-          : 'border-[#E9ECF5] bg-white hover:border-[#D0D5DD] hover:bg-[#F9FAFD]/70'
-      }`}
-    >
-      {/* Left: Checkbox + Title + Metadata */}
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+          ? 'border-[#93C5FD] bg-[#EFF6FF]'
+          : 'border-[#E2E8F0] bg-white hover:border-[#CBD5E1] hover:bg-[#F8FAFC]'
+      }`;
+
+  return (
+    <div className={containerClass}>
+      {/* Left: Completion checkbox + Title + Focused Metadata */}
+      <div className="flex min-w-0 flex-1 items-start sm:items-center gap-3">
         <button
           type="button"
           role="checkbox"
           aria-checked={isCompleted}
           aria-label={isCompleted ? `Mark "${task.title}" incomplete` : `Complete "${task.title}"`}
           onClick={() => onToggleComplete(task.id)}
-          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-all cursor-pointer ${
+          className={`mt-0.5 sm:mt-0 flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer ${
             isCompleted
-              ? 'bg-[#2F65F6] text-white shadow-xs'
-              : 'border-2 border-[#D0D5DD] bg-white hover:border-[#2F65F6]'
+              ? 'bg-[#2563EB] text-white'
+              : 'border-[1.5px] border-[#CBD5E1] bg-white hover:border-[#2563EB]'
           }`}
         >
-          {isCompleted && <Check className="h-3.5 w-3.5 stroke-[2.5]" />}
+          {isCompleted && <Check className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" />}
         </button>
 
         <div className="min-w-0 flex-1">
           <Link
             to={`/tasks/${task.id}`}
-            className={`block truncate text-sm font-semibold transition-colors ${
+            className={`block text-sm font-medium leading-snug break-words transition-colors ${
               isCompleted
-                ? 'text-[#98A2B3] line-through'
+                ? 'text-[#64748B] line-through'
                 : isThisTaskActive
-                  ? 'text-[#2F65F6]'
-                  : 'text-[#1A1F2C] hover:text-[#2F65F6]'
+                  ? 'text-[#1D4ED8]'
+                  : 'text-[#0F172A] hover:text-[#2563EB]'
             }`}
           >
             {task.title}
           </Link>
 
-          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#7E8B9B]">
-            {project ? (
-              <span className="flex items-center gap-1">
-                <Folder className="h-3 w-3 shrink-0" />
-                <span className="truncate max-w-[130px]">{project.name}</span>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#64748B]">
+            {project && (
+              <span className="inline-flex items-center gap-1.5 font-medium text-[#475569]">
+                <span
+                  className="h-2 w-2 rounded-full shrink-0"
+                  style={{ backgroundColor: project.color }}
+                  aria-hidden="true"
+                />
+                <span className="truncate max-w-[140px]">{project.name}</span>
               </span>
-            ) : (
-              <span className="text-[#98A2B3]">No project</span>
             )}
 
             {contextBlocks && contextBlocks.length > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-md bg-[#EDF2FE] px-2 py-0.5 text-[11px] font-semibold text-[#2F65F6] border border-[#DDE7FD] tabular-nums-strict">
-                <Calendar className="h-3 w-3" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1 font-medium text-[#1D4ED8] tabular-nums-strict">
+                <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{scheduleText}</span>
-                {isMultiDay && <span className="text-[#4968D6]">· Multi-day</span>}
+                {isMultiDay && <span className="text-[#475569] font-normal">· Multi-day</span>}
               </span>
             ) : isMultiDay ? (
-              <span className="inline-flex items-center gap-1 rounded-md bg-[#EDF2FE] px-2 py-0.5 text-[11px] font-semibold text-[#2F65F6] border border-[#DDE7FD] tabular-nums-strict">
-                <CalendarRange className="h-3 w-3" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1 font-medium text-[#1D4ED8] tabular-nums-strict">
+                <CalendarRange className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
                   {task.scheduledDate} – {task.scheduledEndDate}
                   {dailyHours ? ` · ${dailyHours}` : ''}
                 </span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 tabular-nums-strict">
-                <Calendar className="h-3 w-3 text-[#98A2B3]" aria-hidden="true" />
-                <span className={overdue ? 'font-medium text-[#C2414B]' : ''}>{scheduleText}</span>
+              <span className={`inline-flex items-center gap-1 tabular-nums-strict ${overdue ? 'font-medium text-[#B91C1C]' : ''}`}>
+                <Calendar className="h-3.5 w-3.5 shrink-0 text-[#64748B]" aria-hidden="true" />
+                <span>{scheduleText}</span>
               </span>
             )}
 
             {hasMissedEarlierBlock && (
-              <span className="rounded-full bg-[#FEF3E2] px-2 py-0.5 text-[10px] font-semibold text-[#B7791F]">
+              <span className="rounded-md bg-[#FEF3C7] px-1.5 py-0.5 text-[11px] font-medium text-[#92400E]">
                 Carryover
               </span>
             )}
 
-            <PriorityBadge priority={task.priority} />
-            {!compact && <StatusBadge status={task.status} isOverdue={overdue} />}
+            {(task.priority === 'high' || (!compact && task.priority !== 'low')) && (
+              <PriorityBadge priority={task.priority} />
+            )}
+
+            {!compact && (overdue || task.status === 'in_progress' || isThisTaskActive) && (
+              <StatusBadge
+                status={task.status}
+                isOverdue={overdue}
+                timerState={isThisTaskActive ? activeTimer?.status : null}
+              />
+            )}
           </div>
         </div>
       </div>
 
-      {/* Right: Duration + Play/Pause Action + More Menu */}
-      <div className="flex items-center gap-2.5 shrink-0">
-        <div className="text-right hidden sm:block">
-          <div className="text-xs font-semibold text-[#1A1F2C] tabular-nums-strict">
-            <span className={isThisTaskActive ? 'text-[#2F65F6]' : ''}>{actualLabel}</span>
-            {effectivePlannedMinutes && (
-              <>
-                <span className="mx-1 text-[#98A2B3]">/</span>
-                <span className="text-[#7E8B9B]">{plannedLabel}</span>
-              </>
-            )}
+      {/* Right: Tracked/Planned Duration + Timer Action + Menu */}
+      <div className="flex items-center gap-2 shrink-0">
+        {(liveActualSeconds > 0 || plannedLabel) && (
+          <div className="hidden sm:block text-right tabular-nums-strict">
+            <div className="text-xs font-medium text-[#0F172A] whitespace-nowrap">
+              {liveActualSeconds > 0 ? (
+                <>
+                  <span className={isThisTaskActive ? 'text-[#2563EB] font-semibold' : ''}>
+                    {actualLabel}
+                  </span>
+                  {plannedLabel && (
+                    <span className="text-[#64748B]"> / {plannedLabel}</span>
+                  )}
+                </>
+              ) : (
+                <span className="text-[#475569]">{plannedLabel}</span>
+              )}
+            </div>
           </div>
-          <div className="text-[10px] text-[#98A2B3]">
-            {effectivePlannedMinutes ? 'Actual / Planned' : 'Actual time'}
-          </div>
-        </div>
+        )}
 
         {!isCompleted && !task.isArchived && (
           <button
@@ -238,82 +267,92 @@ export function TaskRow({
                 ? `Pause timer for "${task.title}"`
                 : `Start timer for "${task.title}"`
             }
-            className={`flex h-8 w-8 items-center justify-center rounded-full transition-all cursor-pointer active:scale-95 ${
+            title={isRunning ? 'Pause timer' : 'Start timer'}
+            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
               isThisTaskActive
-                ? 'bg-[#2F65F6] text-white shadow-sm'
-                : 'bg-[#EDF2FE] text-[#2F65F6] hover:bg-[#DDE7FD]'
+                ? 'border-[#2563EB] bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+                : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] hover:bg-[#F1F5F9] hover:text-[#2563EB]'
             }`}
           >
             {isRunning ? (
-              <Pause className="h-3.5 w-3.5 fill-current" />
+              <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
             ) : (
-              <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+              <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
             )}
           </button>
         )}
 
-        {/* Action Menu (...) */}
+        {/* Contextual Action Menu */}
         <div className="relative" ref={menuRef}>
           <button
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-label={`Task actions for "${task.title}"`}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-[#98A2B3] hover:bg-[#F0F2F5] hover:text-[#1A1F2C] transition-colors cursor-pointer"
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] transition-colors cursor-pointer"
           >
-            <MoreHorizontal className="h-4 w-4" />
+            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 top-full z-30 mt-1 w-44 rounded-xl border border-[#E9ECF5] bg-white py-1.5 shadow-[0_10px_25px_rgba(0,0,0,0.1)] backdrop-blur-md animate-in fade-in zoom-in-95 duration-100">
+            <div
+              role="menu"
+              className="absolute right-0 top-full z-30 mt-1 w-44 rounded-lg border border-[#E2E8F0] bg-white py-1 shadow-[var(--shadow-elevated)]"
+            >
               <button
                 type="button"
+                role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
                   onEditTask(task);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-2 text-xs font-semibold text-[#1A1F2C] hover:bg-[#F8FAFD] cursor-pointer"
+                className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
               >
-                <Pencil className="h-3.5 w-3.5 text-[#7E8B9B]" />
-                <span>Edit Task</span>
+                <Pencil className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+                <span>Edit task</span>
               </button>
 
               <button
                 type="button"
+                role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
                   navigate(`/tasks/${task.id}`);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-2 text-xs font-semibold text-[#1A1F2C] hover:bg-[#F8FAFD] cursor-pointer"
+                className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
               >
-                <ExternalLink className="h-3.5 w-3.5 text-[#7E8B9B]" />
-                <span>View Details</span>
+                <ExternalLink className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+                <span>View details</span>
               </button>
 
-              <div className="my-1 border-t border-[#F0F3F9]" />
+              <div className="my-1 border-t border-[#E2E8F0]" />
 
               {task.isArchived ? (
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     setMenuOpen(false);
                     archiveTask(task.id, false);
                   }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-xs font-semibold text-[#2F65F6] hover:bg-[#EDF2FE] cursor-pointer"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-[#2563EB] hover:bg-[#EFF6FF] cursor-pointer"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Restore Task</span>
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Restore task</span>
                 </button>
               ) : (
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     setMenuOpen(false);
                     requestDeleteTask(task);
                   }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-xs font-semibold text-amber-700 hover:bg-amber-50 cursor-pointer"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-[#B91C1C] hover:bg-[#FEE2E2]/50 cursor-pointer"
                 >
-                  <Archive className="h-3.5 w-3.5 text-amber-600" />
-                  <span>Move to Archive</span>
+                  <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Move to archive</span>
                 </button>
               )}
             </div>
