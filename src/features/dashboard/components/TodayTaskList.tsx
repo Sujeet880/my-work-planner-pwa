@@ -305,9 +305,9 @@ export function TodayTaskList({
               {overdueEntries.slice(0, 4).map((task) => (
                 <div
                   key={task.id}
-                  className="flex items-center justify-between gap-3 py-2 text-xs"
+                  className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-1.5 py-2 text-xs"
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5 basis-[180px]">
                     <button
                       type="button"
                       role="checkbox"
@@ -318,12 +318,12 @@ export function TodayTaskList({
                     />
                     <Link
                       to={`/tasks/${task.id}`}
-                      className="truncate text-[13px] font-medium text-[#0F172A] hover:text-[#2563EB]"
+                      className="min-w-0 flex-1 text-[13px] font-medium text-[#0F172A] hover:text-[#2563EB] break-words"
                     >
                       {task.title}
                     </Link>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0 pl-6.5 sm:pl-0">
                     <span className="text-xs font-medium text-[#B91C1C] tabular-nums-strict">
                       {task.scheduledEndDate || task.scheduledDate}
                     </span>

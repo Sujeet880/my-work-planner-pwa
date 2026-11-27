@@ -95,16 +95,17 @@ export function DashboardHeader({
             <Search className="h-4 w-4" aria-hidden="true" />
           </button>
 
-          {/* Desktop Primary Action Button */}
-          <Button
-            variant="primary"
-            onClick={onNewTask}
-            aria-label="Create new task"
-            className="hidden lg:inline-flex"
-          >
-            <Plus className="h-4 w-4 stroke-[2.25]" aria-hidden="true" />
-            <span>New task</span>
-          </Button>
+          {/* Desktop Primary Action Button (mobile/tablet use AppShell header button) */}
+          <div className="hidden lg:inline-flex">
+            <Button
+              variant="primary"
+              onClick={onNewTask}
+              aria-label="Create new task"
+            >
+              <Plus className="h-4 w-4 stroke-[2.25]" aria-hidden="true" />
+              <span>New task</span>
+            </Button>
+          </div>
         </div>
       </header>
 

@@ -266,14 +266,15 @@ export function MyTasksPage() {
         title="My Tasks"
         subtitle={pageSubtitle}
         actions={
-          <Button
-            variant="primary"
-            onClick={() => openCreateTaskDrawer(activeTab === 'inbox' ? null : todayIso)}
-            className="hidden lg:inline-flex"
-          >
-            <Plus className="h-4 w-4 stroke-[2.25]" aria-hidden="true" />
-            <span>{activeTab === 'inbox' ? 'Add unscheduled' : 'New task'}</span>
-          </Button>
+          <div className="hidden lg:inline-flex">
+            <Button
+              variant="primary"
+              onClick={() => openCreateTaskDrawer(activeTab === 'inbox' ? null : todayIso)}
+            >
+              <Plus className="h-4 w-4 stroke-[2.25]" aria-hidden="true" />
+              <span>{activeTab === 'inbox' ? 'Add unscheduled' : 'New task'}</span>
+            </Button>
+          </div>
         }
       />
 
