@@ -43,7 +43,7 @@ export function Modal({
 
   return (
     <div
-      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-[#1A1F2C]/35 p-4 backdrop-blur-md animate-in fade-in`}
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-[#0F172A]/45 p-4`}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -53,16 +53,16 @@ export function Modal({
       <div
         ref={panelRef}
         tabIndex={-1}
-        className={`w-full ${maxWidthClass} max-h-[90vh] flex flex-col overflow-hidden rounded-[24px] border border-white/80 bg-white/95 shadow-[0_20px_50px_rgba(25,45,100,0.14)] backdrop-blur-xl animate-in zoom-in-95 focus:outline-none`}
+        className={`w-full ${maxWidthClass} max-h-[90vh] flex flex-col overflow-hidden rounded-[14px] border border-[#CBD5E1] bg-white shadow-[var(--shadow-modal)] focus:outline-none`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-[#E9ECF5] px-6 py-5 shrink-0">
-          <div>
-            <h2 id={titleId} className="text-lg font-bold text-[#1A1F2C]">
+        <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] px-5 py-4 shrink-0">
+          <div className="min-w-0">
+            <h2 id={titleId} className="text-base font-semibold text-[#0F172A]">
               {title}
             </h2>
             {description && (
-              <p id={descriptionId} className="mt-1 text-xs text-[#7E8B9B]">
+              <p id={descriptionId} className="mt-1 text-[13px] text-[#64748B]">
                 {description}
               </p>
             )}
@@ -70,17 +70,17 @@ export function Modal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close modal"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#7E8B9B] hover:bg-[#F0F2F5] hover:text-[#1A1F2C] transition-colors cursor-pointer"
+            aria-label="Close dialog"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] transition-colors cursor-pointer"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {children && <div className="px-6 py-5 overflow-y-auto flex-1">{children}</div>}
+        {children && <div className="px-5 py-4 overflow-y-auto flex-1">{children}</div>}
 
         {footer && (
-          <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#E9ECF5] bg-[#F8FAFD] px-6 py-4 shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5 shrink-0">
             {footer}
           </div>
         )}

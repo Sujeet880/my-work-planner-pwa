@@ -24,6 +24,7 @@ import { SettingsPage } from './features/settings/SettingsPage';
 import { GoogleCalendarPage } from './features/settings/GoogleCalendarPage';
 import { NativeTimerConnectPage } from './features/settings/NativeTimerConnectPage';
 import { CalendarPage } from './features/calendar/CalendarPage';
+import { DesignSystemPreviewPage } from './features/design-system/DesignSystemPreviewPage';
 
 function LoginRedirect() {
   const location = useLocation();
@@ -66,6 +67,9 @@ function WorkspaceRoutes() {
           <Route path="/settings/google-calendar" element={<GoogleCalendarPage />} />
           <Route path="/settings/integrations/google-calendar" element={<GoogleCalendarPage />} />
           <Route path="/calendar" element={<CalendarPage />} />
+          {import.meta.env.DEV && (
+            <Route path="/design-system" element={<DesignSystemPreviewPage />} />
+          )}
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </AppShell>

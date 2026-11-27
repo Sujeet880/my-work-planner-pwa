@@ -32,30 +32,21 @@ export class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex flex-col items-center justify-center bg-[#F4F7FD] p-4 text-[#1A1F2C]">
-          <div className="w-full max-w-md rounded-[28px] border border-[#E9ECF5] bg-white p-8 shadow-[0_20px_50px_rgba(25,45,100,0.08)] text-center space-y-4">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#FCE8E9] text-[#C2414B]">
-              <AlertCircle className="h-7 w-7" />
+        <div className="min-h-screen flex flex-col items-center justify-center bg-[#F8FAFC] p-4 text-[#0F172A]">
+          <div className="w-full max-w-md rounded-[14px] border border-[#E2E8F0] bg-white p-7 shadow-[var(--shadow-modal)] text-center space-y-4">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#FEE2E2] text-[#B91C1C]">
+              <AlertCircle className="h-6 w-6" aria-hidden="true" />
             </div>
-            <h1 className="text-xl font-bold tracking-tight text-[#1A1F2C]">
+            <h1 className="text-xl font-semibold tracking-tight text-[#0F172A]">
               Something went wrong
             </h1>
-            <p className="text-xs text-[#7E8B9B] leading-relaxed">
-              An unexpected error occurred while loading this view. You can reload the page to restore your workspace.
+            <p className="text-[13px] text-[#475569] leading-[18px]">
+              An unexpected error occurred while displaying this view. Reloading restores your workspace cleanly.
             </p>
-            {this.state.error?.message && (
-              <div className="rounded-xl bg-[#F8FAFD] border border-[#E9ECF5] p-3 text-[11px] text-[#C2414B] font-mono break-all text-left">
-                {this.state.error.message}
-              </div>
-            )}
-            <div className="pt-2">
-              <Button
-                variant="primary"
-                onClick={this.handleReload}
-                className="w-full flex items-center justify-center gap-2 text-xs"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>Reload Application</span>
+            <div className="pt-1">
+              <Button variant="primary" onClick={this.handleReload} className="w-full">
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <span>Reload application</span>
               </Button>
             </div>
           </div>

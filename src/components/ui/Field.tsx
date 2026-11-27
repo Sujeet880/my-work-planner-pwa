@@ -19,17 +19,24 @@ export function FieldWrapper({
 }: FieldWrapperProps) {
   return (
     <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-xs font-semibold uppercase tracking-wider text-[#7E8B9B]">
+      <label
+        htmlFor={id}
+        className="block text-[13px] font-medium text-[#0F172A]"
+      >
         {label}
-        {required && <span className="ml-1 text-[#E03137]">*</span>}
+        {required && (
+          <span className="ml-1 text-[#B91C1C]" aria-hidden="true">
+            *
+          </span>
+        )}
       </label>
       {children}
       {error ? (
-        <p id={`${id}-error`} role="alert" className="text-xs font-medium text-[#E03137]">
+        <p id={`${id}-error`} role="alert" className="text-xs font-medium text-[#B91C1C]">
           {error}
         </p>
       ) : helperText ? (
-        <p id={`${id}-help`} className="text-xs text-[#7E8B9B]">
+        <p id={`${id}-help`} className="text-xs text-[#64748B]">
           {helperText}
         </p>
       ) : null}
@@ -38,7 +45,7 @@ export function FieldWrapper({
 }
 
 const baseInputClasses =
-  'w-full rounded-xl border bg-[#F8FAFD] px-3.5 text-sm text-[#1A1F2C] placeholder:text-[#9AA6B8] transition-all focus:bg-white focus:border-[#2F65F6] focus:outline-none focus:ring-4 focus:ring-[#2F65F6]/10 disabled:bg-[#F0F2F5] disabled:text-[#7E8B9B]';
+  'w-full rounded-lg border bg-white px-3 text-sm text-[#0F172A] placeholder:text-[#64748B] transition-colors duration-150 hover:border-[#94A3B8] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/15 disabled:bg-[#F1F5F9] disabled:text-[#64748B] disabled:cursor-not-allowed';
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   hasError?: boolean;
@@ -49,8 +56,9 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     return (
       <input
         ref={ref}
+        aria-invalid={hasError || undefined}
         className={`h-10 ${baseInputClasses} ${
-          hasError ? 'border-[#E03137] ring-1 ring-[#E03137]' : 'border-[#E9ECF5]'
+          hasError ? 'border-[#B91C1C] ring-1 ring-[#B91C1C]' : 'border-[#CBD5E1]'
         } ${className}`}
         {...props}
       />
@@ -67,8 +75,9 @@ export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextArea
 export function Textarea({ hasError, className = '', ...props }: TextareaProps) {
   return (
     <textarea
-      className={`min-h-[84px] py-2.5 ${baseInputClasses} ${
-        hasError ? 'border-[#E03137] ring-1 ring-[#E03137]' : 'border-[#E9ECF5]'
+      aria-invalid={hasError || undefined}
+      className={`min-h-[84px] py-2 ${baseInputClasses} ${
+        hasError ? 'border-[#B91C1C] ring-1 ring-[#B91C1C]' : 'border-[#CBD5E1]'
       } ${className}`}
       {...props}
     />
@@ -82,8 +91,9 @@ export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElemen
 export function Select({ hasError, className = '', children, ...props }: SelectProps) {
   return (
     <select
+      aria-invalid={hasError || undefined}
       className={`h-10 pr-8 ${baseInputClasses} ${
-        hasError ? 'border-[#E03137] ring-1 ring-[#E03137]' : 'border-[#E9ECF5]'
+        hasError ? 'border-[#B91C1C] ring-1 ring-[#B91C1C]' : 'border-[#CBD5E1]'
       } ${className}`}
       {...props}
     >
