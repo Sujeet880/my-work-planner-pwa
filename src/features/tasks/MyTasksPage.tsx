@@ -1,16 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  AlertCircle,
   AlertTriangle,
   Archive,
   Calendar,
   CheckCircle2,
-  Clock,
   Inbox,
   Loader2,
   Plus,
-  RefreshCw,
   Search,
   X,
 } from 'lucide-react';
@@ -27,6 +24,8 @@ import { TaskRow } from '../../components/tasks/TaskRow';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Select } from '../../components/ui/Field';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { ErrorState, LoadingSkeleton, StaleDataBanner } from '../../components/ui/StateViews';
 
 const VALID_TABS: TaskViewTab[] = ['today', 'upcoming', 'inbox', 'all', 'completed', 'archived'];
 
@@ -245,80 +244,60 @@ export function MyTasksPage() {
     { key: 'archived', label: 'Archived', count: snapshot.counts.archived },
   ];
 
-  const { todayTotal, todayCompleted, todayRemaining } = snapshot.counts;
+  const { todayTotal, todayCompleted } = snapshot.counts;
+
+  const pageSubtitle =
+    activeTab === 'today'
+      ? formattedDate
+      : activeTab === 'upcoming'
+        ? `${snapshot.counts.upcoming} upcoming scheduled task${snapshot.counts.upcoming === 1 ? '' : 's'}`
+        : activeTab === 'inbox'
+          ? `${snapshot.counts.unscheduled} unscheduled task${snapshot.counts.unscheduled === 1 ? '' : 's'} awaiting scheduling`
+          : activeTab === 'completed'
+            ? `${snapshot.counts.completedAll} completed task${snapshot.counts.completedAll === 1 ? '' : 's'}`
+            : activeTab === 'archived'
+              ? `${snapshot.counts.archived} archived task${snapshot.counts.archived === 1 ? '' : 's'} with preserved work history`
+              : `${snapshot.counts.open} open task${snapshot.counts.open === 1 ? '' : 's'} across workspace`;
 
   return (
-    <div className="space-y-5 sm:space-y-6">
-      {/* 1. Page Header — desktop-only New Task (mobile uses AppShell global button) */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#1A1F2C] sm:text-3xl">
-            {activeTab === 'today'
-              ? 'Today'
-              : activeTab === 'upcoming'
-                ? 'Upcoming'
-                : activeTab === 'inbox'
-                  ? 'Unscheduled'
-                  : activeTab === 'completed'
-                    ? 'Completed'
-                    : activeTab === 'archived'
-                      ? 'Archived'
-                      : 'Open Tasks'}
-          </h1>
-          <p className="mt-1 text-sm font-medium text-[#667085]">
-            {activeTab === 'today'
-              ? formattedDate
-              : activeTab === 'upcoming'
-                ? `${snapshot.counts.upcoming} scheduled commitment${snapshot.counts.upcoming === 1 ? '' : 's'} ahead`
-                : activeTab === 'inbox'
-                  ? `${snapshot.counts.unscheduled} unscheduled task${snapshot.counts.unscheduled === 1 ? '' : 's'} awaiting scheduling`
-                  : activeTab === 'completed'
-                    ? `${snapshot.counts.completedAll} completed task${snapshot.counts.completedAll === 1 ? '' : 's'}`
-                    : activeTab === 'archived'
-                      ? `${snapshot.counts.archived} archived task${snapshot.counts.archived === 1 ? '' : 's'} with preserved work history`
-                      : `${snapshot.counts.open} active task${snapshot.counts.open === 1 ? '' : 's'} across workspace`}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() =>
-            openCreateTaskDrawer(activeTab === 'inbox' ? null : todayIso)
-          }
-          className="hidden lg:inline-flex items-center gap-2 rounded-full bg-[#2F65F6] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#2554DB] cursor-pointer active:scale-95"
-        >
-          <Plus className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
-          <span>{activeTab === 'inbox' ? 'Add Unscheduled' : 'New task'}</span>
-        </button>
-      </div>
-
-      {/* Retryable Data Error Banner */}
-      {dataError && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 rounded-2xl border border-[#F5C2C7] bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B]"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <AlertCircle className="h-4 w-4 shrink-0 text-[#C2414B]" aria-hidden="true" />
-            <span>
-              {tasks.length > 0
-                ? 'Could not refresh tasks from server. Showing previously loaded tasks, which may be out of date.'
-                : dataError}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={refreshData}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#F5C2C7] bg-white px-2.5 py-1 text-xs font-semibold text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+    <div className="space-y-5">
+      {/* 1. Unified PageHeader */}
+      <PageHeader
+        title="My Tasks"
+        subtitle={pageSubtitle}
+        actions={
+          <Button
+            variant="primary"
+            onClick={() => openCreateTaskDrawer(activeTab === 'inbox' ? null : todayIso)}
+            className="hidden lg:inline-flex"
           >
-            <RefreshCw className="h-3 w-3" aria-hidden="true" />
-            <span>Retry</span>
-          </button>
-        </div>
-      )}
+            <Plus className="h-4 w-4 stroke-[2.25]" aria-hidden="true" />
+            <span>{activeTab === 'inbox' ? 'Add unscheduled' : 'New task'}</span>
+          </Button>
+        }
+      />
 
-      {/* 2. Tab Switcher */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Task views">
+      {/* Retryable Data Error */}
+      {dataError &&
+        (tasks.length > 0 ? (
+          <StaleDataBanner
+            message="Could not refresh tasks. Showing previously loaded tasks, which may be out of date."
+            onRetry={refreshData}
+          />
+        ) : (
+          <ErrorState
+            title="Could not load tasks"
+            message={dataError}
+            onRetry={refreshData}
+          />
+        ))}
+
+      {/* 2. Clean Underlined View Tabs */}
+      <div
+        className="flex items-center gap-1 overflow-x-auto border-b border-[#E2E8F0]"
+        role="tablist"
+        aria-label="Task views"
+      >
         {tabs.map((tab) => {
           const isSelected = activeTab === tab.key;
           return (
@@ -328,18 +307,18 @@ export function MyTasksPage() {
               role="tab"
               aria-selected={isSelected}
               onClick={() => selectTab(tab.key)}
-              className={`inline-flex items-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
+              className={`relative inline-flex items-center gap-2 whitespace-nowrap px-3.5 py-2.5 text-[13px] font-medium transition-colors cursor-pointer border-b-2 -mb-px ${
                 isSelected
-                  ? 'bg-[#2F65F6] text-white shadow-xs'
-                  : 'bg-white text-[#667085] border border-[#E4E7EC] hover:text-[#1A1F2C]'
+                  ? 'border-[#2563EB] text-[#0F172A] font-semibold'
+                  : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
               }`}
             >
               <span>{tab.label}</span>
               <span
-                className={`rounded-full px-2 py-0.5 text-[10px] tabular-nums-strict font-bold ${
+                className={`rounded px-1.5 py-0.5 text-[11px] tabular-nums-strict font-medium ${
                   isSelected
-                    ? 'bg-white/20 text-white'
-                    : 'bg-[#EDF2FE] text-[#2F65F6]'
+                    ? 'bg-[#EFF6FF] text-[#1D4ED8]'
+                    : 'bg-[#F1F5F9] text-[#475569]'
                 }`}
               >
                 {tab.count}
@@ -349,23 +328,24 @@ export function MyTasksPage() {
         })}
       </div>
 
-      {/* 3. Single Discoverable Search & Filter Bar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[#E4E7EC] bg-white p-3.5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+      {/* 3. Single Unified Search & Filter Toolbar */}
+      <div className="flex flex-col gap-2.5 rounded-xl border border-[#E2E8F0] bg-white p-3 shadow-[var(--shadow-card)] sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1 max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#667085]" aria-hidden="true" />
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]"
+            aria-hidden="true"
+          />
           <input
             ref={searchInputRef}
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape' && searchQuery) {
-                setSearchQuery('');
-              }
+              if (e.key === 'Escape' && searchQuery) setSearchQuery('');
             }}
-            placeholder="Search tasks by title or notes..."
+            placeholder="Search tasks by title or notes…"
             aria-label="Search tasks"
-            className="h-9.5 w-full rounded-xl border border-[#E4E7EC] bg-[#F8FAFD] pl-9 pr-8 text-xs font-medium text-[#1A1F2C] placeholder:text-[#98A2B3] focus:bg-white focus:border-[#2F65F6] focus:outline-none focus:ring-2 focus:ring-[#2F65F6]/15"
+            className="h-9 w-full rounded-lg border border-[#CBD5E1] bg-white pl-9 pr-8 text-[13px] text-[#0F172A] placeholder:text-[#64748B] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/15"
           />
           {searchQuery && (
             <button
@@ -375,7 +355,7 @@ export function MyTasksPage() {
                 searchInputRef.current?.focus();
               }}
               aria-label="Clear search query"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#667085] hover:text-[#1A1F2C] cursor-pointer"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -387,7 +367,7 @@ export function MyTasksPage() {
             aria-label="Filter by project"
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
-            className="h-9.5 rounded-xl border-[#E4E7EC] bg-[#F8FAFD] text-xs font-semibold w-auto min-w-[130px]"
+            className="h-9 text-xs font-medium w-auto min-w-[130px]"
           >
             <option value="all">All Projects</option>
             {projects
@@ -403,75 +383,76 @@ export function MyTasksPage() {
             aria-label="Filter by priority"
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value as 'all' | TaskPriority)}
-            className="h-9.5 rounded-xl border-[#E4E7EC] bg-[#F8FAFD] text-xs font-semibold w-auto min-w-[125px]"
+            className="h-9 text-xs font-medium w-auto min-w-[125px]"
           >
             <option value="all">All Priorities</option>
-            <option value="high">High Priority</option>
-            <option value="medium">Medium Priority</option>
-            <option value="low">Low Priority</option>
+            <option value="high">High priority</option>
+            <option value="medium">Medium priority</option>
+            <option value="low">Low priority</option>
           </Select>
 
           {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="h-9.5 rounded-xl border border-[#E4E7EC] bg-white px-3 text-xs font-semibold text-[#2F65F6] hover:bg-[#EDF2FE] cursor-pointer"
-            >
+            <Button variant="ghost" size="sm" onClick={resetFilters}>
               Reset filters
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
       {/* Initial Loading State */}
       {isLoadingData && tasks.length === 0 ? (
-        <div className="rounded-2xl border border-[#E4E7EC] bg-white p-12 text-center shadow-xs" role="status">
-          <Loader2 className="mx-auto h-7 w-7 animate-spin text-[#2F65F6]" aria-hidden="true" />
-          <p className="mt-3 text-sm font-semibold text-[#1A1F2C]">Loading tasks...</p>
-        </div>
+        <LoadingSkeleton rows={5} label="Loading tasks..." />
       ) : null}
 
       {/* ======================= TAB: TODAY ======================= */}
       {activeTab === 'today' && !(isLoadingData && tasks.length === 0) && (
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 xl:items-start">
-          <div className="space-y-5 xl:col-span-8">
-            <section className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#F0F3F9] pb-4">
-                <div className="flex items-center gap-2.5">
-                  <h2 className="text-lg font-bold text-[#1A1F2C]">Today</h2>
-                  <span className="rounded-full bg-[#EDF2FE] px-2.5 py-0.5 text-xs font-bold text-[#2F65F6] tabular-nums-strict">
-                    {todayTotal} {todayTotal === 1 ? 'task' : 'tasks'}
-                  </span>
+        <div className="space-y-5 max-w-4xl">
+          <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[var(--shadow-card)]">
+            <div className="border-b border-[#E2E8F0] p-4 sm:px-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <h2 className="text-base font-semibold text-[#0F172A]">Today</h2>
+                  {todayTotal > 0 && (
+                    <span className="text-xs text-[#64748B] tabular-nums-strict">
+                      {todayCompleted} of {todayTotal} completed
+                      {dailyTracked.totalSeconds > 0
+                        ? ` · ${formatDuration(dailyTracked.totalSeconds)} tracked`
+                        : ''}
+                      {dailyTracked.isLiveActive ? ' (live)' : ''}
+                    </span>
+                  )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1 rounded-full border border-[#E4E7EC] bg-[#F8FAFD] p-1">
-                  {(['all', 'todo', 'in_progress', 'completed'] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setTodaySubFilter(mode)}
-                      className={`rounded-full px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
-                        todaySubFilter === mode
-                          ? 'bg-white text-[#2F65F6] shadow-xs'
-                          : 'text-[#667085] hover:text-[#1A1F2C]'
-                      }`}
-                    >
-                      {mode === 'all'
-                        ? 'All'
-                        : mode === 'todo'
-                          ? 'To Do'
-                          : mode === 'in_progress'
-                            ? 'In Progress'
-                            : 'Done'}
-                    </button>
-                  ))}
-                </div>
+                {todayTotal > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(['all', 'todo', 'in_progress', 'completed'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setTodaySubFilter(mode)}
+                        className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                          todaySubFilter === mode
+                            ? 'bg-[#EFF6FF] text-[#1D4ED8] font-semibold'
+                            : 'text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
+                        }`}
+                      >
+                        {mode === 'all'
+                          ? 'All'
+                          : mode === 'todo'
+                            ? 'To Do'
+                            : mode === 'in_progress'
+                              ? 'In Progress'
+                              : 'Done'}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              {/* Inline Quick Capture Bar */}
-              <form onSubmit={handleQuickAdd} className="mt-4 mb-4">
-                <div className="flex items-center gap-2 rounded-xl border border-[#E4E7EC] bg-[#F8FAFD] px-3 py-1.5 transition-all focus-within:border-[#2F65F6] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#2F65F6]/15">
-                  <Plus className="h-4 w-4 text-[#2F65F6] shrink-0" aria-hidden="true" />
+              {/* Inline Quick Capture */}
+              <form onSubmit={handleQuickAdd}>
+                <div className="flex items-center gap-2 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1 transition-colors focus-within:border-[#2563EB] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#2563EB]/15">
+                  <Plus className="h-4 w-4 text-[#64748B] shrink-0" aria-hidden="true" />
                   <input
                     type="text"
                     value={quickTitle}
@@ -480,51 +461,55 @@ export function MyTasksPage() {
                       if (quickError) setQuickError(null);
                     }}
                     disabled={isSavingQuickAdd}
-                    placeholder="Quick-add task to Today..."
+                    placeholder="Add a task for today…"
                     aria-label="Quick add task for today"
-                    className="flex-1 bg-transparent text-xs font-medium text-[#1A1F2C] placeholder:text-[#98A2B3] focus:outline-none disabled:opacity-60"
+                    className="h-8 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none disabled:opacity-60"
                   />
-                  <button
+                  <Button
                     type="submit"
+                    variant="primary"
+                    size="sm"
                     disabled={!quickTitle.trim() || isSavingQuickAdd}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#2F65F6] px-3 py-1 text-xs font-semibold text-white disabled:opacity-35 disabled:cursor-not-allowed hover:bg-[#2554DB] transition-all cursor-pointer"
+                    className="h-7 px-3 text-xs"
                   >
                     {isSavingQuickAdd && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
-                    <span>{isSavingQuickAdd ? 'Adding...' : 'Add'}</span>
-                  </button>
+                    <span>{isSavingQuickAdd ? 'Adding…' : 'Add'}</span>
+                  </Button>
                 </div>
                 {quickError && (
-                  <p role="alert" className="mt-1.5 text-xs font-medium text-[#C2414B]">
+                  <p role="alert" className="mt-1.5 text-xs font-medium text-[#B91C1C]">
                     {quickError}
                   </p>
                 )}
                 {quickFeedback && !quickError && (
-                  <p role="status" className="mt-1.5 text-xs font-medium text-[#16845B]">
+                  <p role="status" className="mt-1.5 text-xs font-medium text-[#15803D]">
                     {quickFeedback}
                   </p>
                 )}
               </form>
+            </div>
 
-              {filteredTodayEntries.length === 0 ? (
+            {filteredTodayEntries.length === 0 ? (
+              <div className="p-6">
                 <EmptyState
-                  icon={<CheckCircle2 className="h-6 w-6 text-[#16845B]" aria-hidden="true" />}
+                  icon={<CheckCircle2 className="h-5 w-5" aria-hidden="true" />}
                   title={
                     searchQuery.trim()
                       ? 'No results for this search'
                       : hasActiveFilters
-                      ? 'No tasks match these filters'
-                      : todayTotal === 0
-                      ? 'No tasks scheduled for today'
-                      : 'No matching tasks'
+                        ? 'No tasks match these filters'
+                        : todayTotal === 0
+                          ? 'No tasks scheduled for today'
+                          : 'No matching tasks'
                   }
                   description={
                     searchQuery.trim()
                       ? 'Try a different keyword or clear your search.'
                       : hasActiveFilters
-                      ? 'Adjust your project or priority filters to see tasks.'
-                      : todayTotal === 0
-                      ? 'Use the quick-add field above to plan work for today.'
-                      : 'Try selecting another status filter above.'
+                        ? 'Adjust your project or priority filters to see tasks.'
+                        : todayTotal === 0
+                          ? 'Use the quick-add input above to plan work for today.'
+                          : 'Try selecting another status filter above.'
                   }
                   action={
                     searchQuery.trim() ? (
@@ -542,209 +527,129 @@ export function MyTasksPage() {
                     ) : undefined
                   }
                 />
-              ) : (
-                <div className="space-y-3">
-                  {filteredTodayEntries.map((entry) => (
-                    <TaskRow
-                      key={entry.task.id}
-                      task={entry.task}
-                      project={projects.find((p) => p.id === entry.task.projectId)}
-                      timeEntries={timeEntries}
-                      activeTimer={activeTimer}
-                      nowMs={nowMs}
-                      contextBlocks={entry.todayBlocks}
-                      contextDurationMinutes={entry.todayDurationMinutes}
-                      hasNoTimeSet={entry.hasNoTimeSet}
-                      hasMissedEarlierBlock={entry.hasMissedEarlierBlock}
-                      workspaceTodayIso={todayIso}
-                      timeFormat={profile.timeFormat}
-                      onToggleComplete={toggleTaskCompletion}
-                      onStartTimer={startTaskTimer}
-                      onPauseTimer={pauseActiveTimer}
-                      onEditTask={openEditTaskDrawer}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Distinct Overdue Section */}
-            {filteredOverdueEntries.length > 0 && (
-              <section className="rounded-2xl border border-[#F5C2C7]/70 bg-white p-5 sm:p-6 shadow-xs">
-                <div className="flex items-center gap-2 border-b border-[#F0F3F9] pb-3.5">
-                  <AlertTriangle className="h-4 w-4 text-[#C2414B]" aria-hidden="true" />
-                  <h2 className="text-sm font-bold text-[#C2414B]">
-                    Overdue ({filteredOverdueEntries.length})
-                  </h2>
-                </div>
-                <div className="mt-3.5 space-y-3">
-                  {filteredOverdueEntries.map((task) => (
-                    <TaskRow
-                      key={task.id}
-                      task={task}
-                      project={projects.find((p) => p.id === task.projectId)}
-                      timeEntries={timeEntries}
-                      activeTimer={activeTimer}
-                      nowMs={nowMs}
-                      workspaceTodayIso={todayIso}
-                      timeFormat={profile.timeFormat}
-                      onToggleComplete={toggleTaskCompletion}
-                      onStartTimer={startTaskTimer}
-                      onPauseTimer={pauseActiveTimer}
-                      onEditTask={openEditTaskDrawer}
-                    />
-                  ))}
-                </div>
-              </section>
-            )}
-          </div>
-
-          {/* Side Column: Compact Today Progress Summary */}
-          <div className="space-y-5 xl:col-span-4">
-            <div className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
-              <h3 className="text-base font-bold text-[#1A1F2C]">Daily Overview</h3>
-              <div className="mt-4 flex items-center justify-between gap-4">
-                <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
-                  <svg className="h-full w-full -rotate-90" viewBox="0 0 36 36">
-                    <circle
-                      cx="18"
-                      cy="18"
-                      r="15"
-                      fill="none"
-                      className="stroke-[#E9ECF5]"
-                      strokeWidth="3.5"
-                    />
-                    <circle
-                      cx="18"
-                      cy="18"
-                      r="15"
-                      fill="none"
-                      className="stroke-[#2F65F6] transition-all duration-500"
-                      strokeWidth="3.5"
-                      strokeDasharray="94.25"
-                      strokeDashoffset={
-                        todayTotal === 0
-                          ? 94.25
-                          : 94.25 - (todayCompleted / todayTotal) * 94.25
-                      }
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  <div className="absolute flex flex-col items-center">
-                    <span className="text-base font-bold text-[#1A1F2C] tabular-nums-strict">
-                      {todayCompleted}/{todayTotal}
-                    </span>
-                    <span className="text-[10px] font-semibold text-[#667085]">Tasks</span>
-                  </div>
-                </div>
-
-                <div className="flex-1 space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[#667085]">
-                      <Clock className="h-3.5 w-3.5 text-[#2F65F6]" aria-hidden="true" />
-                      Tracked time
-                    </span>
-                    <span className="flex items-center gap-1 font-bold text-[#1A1F2C] tabular-nums-strict">
-                      <span>{formatDuration(dailyTracked.totalSeconds)}</span>
-                      {dailyTracked.isLiveActive && (
-                        <span className="text-[10px] font-semibold text-[#16845B]">live</span>
-                      )}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[#667085]">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[#16845B]" aria-hidden="true" />
-                      Completed
-                    </span>
-                    <span className="font-bold text-[#1A1F2C] tabular-nums-strict">
-                      {todayCompleted}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[#667085]">
-                      <span className="h-2 w-2 rounded-full border border-[#98A2B3]" />
-                      Remaining
-                    </span>
-                    <span className="font-bold text-[#1A1F2C] tabular-nums-strict">
-                      {todayRemaining}
-                    </span>
-                  </div>
-                </div>
               </div>
-            </div>
-          </div>
+            ) : (
+              <div className="divide-y divide-[#F1F5F9]">
+                {filteredTodayEntries.map((entry) => (
+                  <TaskRow
+                    key={entry.task.id}
+                    task={entry.task}
+                    project={projects.find((p) => p.id === entry.task.projectId)}
+                    timeEntries={timeEntries}
+                    activeTimer={activeTimer}
+                    nowMs={nowMs}
+                    contextBlocks={entry.todayBlocks}
+                    contextDurationMinutes={entry.todayDurationMinutes}
+                    hasNoTimeSet={entry.hasNoTimeSet}
+                    hasMissedEarlierBlock={entry.hasMissedEarlierBlock}
+                    workspaceTodayIso={todayIso}
+                    timeFormat={profile.timeFormat}
+                    divided
+                    onToggleComplete={toggleTaskCompletion}
+                    onStartTimer={startTaskTimer}
+                    onPauseTimer={pauseActiveTimer}
+                    onEditTask={openEditTaskDrawer}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Distinct Overdue Section */}
+          {filteredOverdueEntries.length > 0 && (
+            <section className="overflow-hidden rounded-xl border border-[#FECACA] bg-white shadow-[var(--shadow-card)]">
+              <div className="flex items-center gap-2 border-b border-[#FECACA] bg-[#FEF2F2] px-4 py-3 sm:px-5">
+                <AlertTriangle className="h-4 w-4 text-[#B91C1C]" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-[#991B1B]">
+                  Overdue ({filteredOverdueEntries.length})
+                </h2>
+              </div>
+              <div className="divide-y divide-[#F1F5F9]">
+                {filteredOverdueEntries.map((task) => (
+                  <TaskRow
+                    key={task.id}
+                    task={task}
+                    project={projects.find((p) => p.id === task.projectId)}
+                    timeEntries={timeEntries}
+                    activeTimer={activeTimer}
+                    nowMs={nowMs}
+                    workspaceTodayIso={todayIso}
+                    timeFormat={profile.timeFormat}
+                    divided
+                    onToggleComplete={toggleTaskCompletion}
+                    onStartTimer={startTaskTimer}
+                    onPauseTimer={pauseActiveTimer}
+                    onEditTask={openEditTaskDrawer}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
       {/* ======================= TAB: UPCOMING ======================= */}
       {activeTab === 'upcoming' && !(isLoadingData && tasks.length === 0) && (
-        <div className="space-y-5">
+        <div className="space-y-4 max-w-4xl">
           {filteredUpcomingGroups.length === 0 ? (
-            <div className="rounded-2xl border border-[#E4E7EC] bg-white p-8 shadow-xs">
-              <EmptyState
-                icon={<Calendar className="h-6 w-6 text-[#2F65F6]" aria-hidden="true" />}
-                title={
-                  searchQuery.trim()
-                    ? 'No results for this search'
-                    : hasActiveFilters
+            <EmptyState
+              icon={<Calendar className="h-5 w-5" aria-hidden="true" />}
+              title={
+                searchQuery.trim()
+                  ? 'No results for this search'
+                  : hasActiveFilters
                     ? 'No upcoming tasks match these filters'
                     : 'No upcoming scheduled tasks'
-                }
-                description={
-                  searchQuery.trim()
-                    ? 'Try a different keyword or clear your search.'
-                    : hasActiveFilters
+              }
+              description={
+                searchQuery.trim()
+                  ? 'Try a different keyword or clear your search.'
+                  : hasActiveFilters
                     ? 'Reset project or priority filters to view upcoming tasks.'
                     : 'Schedule tasks for future dates to plan upcoming work.'
-                }
-                action={
-                  searchQuery.trim() ? (
-                    <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
-                      Clear search
-                    </Button>
-                  ) : hasActiveFilters ? (
-                    <Button variant="secondary" size="sm" onClick={resetFilters}>
-                      Reset filters
-                    </Button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => openCreateTaskDrawer(tomorrowIso)}
-                      className="rounded-full bg-[#2F65F6] px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#2554DB] cursor-pointer"
-                    >
-                      Schedule a Future Task
-                    </button>
-                  )
-                }
-              />
-            </div>
+              }
+              action={
+                searchQuery.trim() ? (
+                  <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
+                    Clear search
+                  </Button>
+                ) : hasActiveFilters ? (
+                  <Button variant="secondary" size="sm" onClick={resetFilters}>
+                    Reset filters
+                  </Button>
+                ) : (
+                  <Button variant="primary" size="sm" onClick={() => openCreateTaskDrawer(tomorrowIso)}>
+                    Schedule future task
+                  </Button>
+                )
+              }
+            />
           ) : (
             filteredUpcomingGroups.map((group) => (
               <section
                 key={group.dateIso}
-                className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs space-y-4"
+                className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[var(--shadow-card)]"
               >
-                <div className="flex items-center justify-between border-b border-[#F0F3F9] pb-3.5">
-                  <div className="flex items-center gap-3">
-                    <span className="rounded-full bg-[#EDF2FE] px-3.5 py-1 text-xs font-bold text-[#2F65F6] tabular-nums-strict">
+                <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5 sm:px-5">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-[13px] font-semibold text-[#0F172A] tabular-nums-strict">
                       {formatRelativeDateLabel(group.dateIso, todayIso, profile.dateFormat)}
                     </span>
-                    <span className="text-xs font-semibold text-[#667085]">
+                    <span className="text-xs text-[#64748B]">
                       {group.entries.length} task{group.entries.length === 1 ? '' : 's'}
                     </span>
                   </div>
-
                   {group.totalPlannedMinutes > 0 && (
-                    <span className="text-xs font-semibold text-[#667085] tabular-nums-strict">
-                      Planned:{' '}
-                      <strong className="text-[#1A1F2C]">
+                    <span className="text-xs text-[#64748B] tabular-nums-strict">
+                      Planned{' '}
+                      <strong className="font-medium text-[#0F172A]">
                         {formatDuration(group.totalPlannedMinutes * 60)}
                       </strong>
                     </span>
                   )}
                 </div>
 
-                <div className="space-y-3">
+                <div className="divide-y divide-[#F1F5F9]">
                   {group.entries.map((entry) => (
                     <TaskRow
                       key={entry.task.id}
@@ -758,6 +663,7 @@ export function MyTasksPage() {
                       hasNoTimeSet={entry.hasNoTimeSet}
                       workspaceTodayIso={todayIso}
                       timeFormat={profile.timeFormat}
+                      divided
                       onToggleComplete={toggleTaskCompletion}
                       onStartTimer={startTaskTimer}
                       onPauseTimer={pauseActiveTimer}
@@ -771,30 +677,23 @@ export function MyTasksPage() {
         </div>
       )}
 
-      {/* ======================= TAB: UNSCHEDULED (tab=inbox) ======================= */}
+      {/* ======================= TAB: UNSCHEDULED ======================= */}
       {activeTab === 'inbox' && !(isLoadingData && tasks.length === 0) && (
-        <div className="space-y-5">
-          <div className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div className="flex items-start gap-3.5">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EDF2FE] text-[#2F65F6]">
-                  <Inbox className="h-5 w-5" aria-hidden="true" />
-                </div>
+        <div className="space-y-4 max-w-4xl">
+          <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[var(--shadow-card)]">
+            <div className="border-b border-[#E2E8F0] p-4 sm:px-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <div className="flex items-center gap-2.5">
-                    <h2 className="text-lg font-bold text-[#1A1F2C]">Unscheduled</h2>
-                    <span className="rounded-full bg-[#EDF2FE] px-2.5 py-0.5 text-xs font-bold text-[#2F65F6] tabular-nums-strict">
-                      {snapshot.counts.unscheduled}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-[#667085] max-w-xl leading-relaxed">
+                  <h2 className="text-base font-semibold text-[#0F172A]">Unscheduled</h2>
+                  <p className="mt-0.5 text-[13px] text-[#64748B]">
                     Capture unscheduled tasks here, then move them to Today or a future date when ready.
                   </p>
                 </div>
               </div>
 
-              <form onSubmit={handleQuickAdd} className="w-full sm:w-auto">
-                <div className="flex items-center gap-2 rounded-xl border border-[#E4E7EC] bg-[#F8FAFD] p-1.5 focus-within:bg-white focus-within:border-[#2F65F6] focus-within:ring-2 focus-within:ring-[#2F65F6]/15">
+              <form onSubmit={handleQuickAdd}>
+                <div className="flex items-center gap-2 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1 transition-colors focus-within:border-[#2563EB] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#2563EB]/15">
+                  <Plus className="h-4 w-4 text-[#64748B] shrink-0" aria-hidden="true" />
                   <input
                     type="text"
                     value={quickTitle}
@@ -803,168 +702,161 @@ export function MyTasksPage() {
                       if (quickError) setQuickError(null);
                     }}
                     disabled={isSavingQuickAdd}
-                    placeholder="Capture unscheduled task..."
+                    placeholder="Capture an unscheduled task…"
                     aria-label="Capture unscheduled task"
-                    className="w-full sm:w-56 bg-transparent px-2.5 text-xs font-medium text-[#1A1F2C] placeholder:text-[#98A2B3] focus:outline-none disabled:opacity-60"
+                    className="h-8 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none disabled:opacity-60"
                   />
-                  <button
+                  <Button
                     type="submit"
+                    variant="primary"
+                    size="sm"
                     disabled={!quickTitle.trim() || isSavingQuickAdd}
-                    className="rounded-lg bg-[#2F65F6] px-3 py-1 text-xs font-semibold text-white disabled:opacity-35 hover:bg-[#2554DB] transition-all cursor-pointer"
+                    className="h-7 px-3 text-xs"
                   >
-                    {isSavingQuickAdd ? 'Adding...' : 'Add'}
-                  </button>
+                    {isSavingQuickAdd && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                    <span>{isSavingQuickAdd ? 'Adding…' : 'Add'}</span>
+                  </Button>
                 </div>
                 {quickError && (
-                  <p role="alert" className="mt-1.5 text-xs font-medium text-[#C2414B]">
+                  <p role="alert" className="mt-1.5 text-xs font-medium text-[#B91C1C]">
                     {quickError}
                   </p>
                 )}
                 {quickFeedback && !quickError && (
-                  <p role="status" className="mt-1.5 text-xs font-medium text-[#16845B]">
+                  <p role="status" className="mt-1.5 text-xs font-medium text-[#15803D]">
                     {quickFeedback}
                   </p>
                 )}
               </form>
             </div>
-          </div>
 
-          {filteredUnscheduledTasks.length === 0 ? (
-            <div className="rounded-2xl border border-[#E4E7EC] bg-white p-8 shadow-xs">
-              <EmptyState
-                icon={<Inbox className="h-6 w-6 text-[#2F65F6]" aria-hidden="true" />}
-                title={
-                  searchQuery.trim()
-                    ? 'No results for this search'
-                    : hasActiveFilters
-                    ? 'No unscheduled tasks match these filters'
-                    : 'No unscheduled tasks'
-                }
-                description={
-                  searchQuery.trim()
-                    ? 'Try a different keyword or clear your search.'
-                    : hasActiveFilters
-                    ? 'Reset project or priority filters to view unscheduled tasks.'
-                    : 'All captured tasks have been scheduled or completed.'
-                }
-                action={
-                  searchQuery.trim() ? (
-                    <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
-                      Clear search
-                    </Button>
-                  ) : hasActiveFilters ? (
-                    <Button variant="secondary" size="sm" onClick={resetFilters}>
-                      Reset filters
-                    </Button>
-                  ) : undefined
-                }
-              />
-            </div>
-          ) : (
-            <div className="space-y-3.5">
-              {filteredUnscheduledTasks.map((task) => (
-                <div
-                  key={task.id}
-                  className="rounded-2xl border border-[#E4E7EC] bg-white p-4 shadow-xs"
-                >
-                  <TaskRow
-                    task={task}
-                    project={projects.find((p) => p.id === task.projectId)}
-                    timeEntries={timeEntries}
-                    activeTimer={activeTimer}
-                    nowMs={nowMs}
-                    workspaceTodayIso={todayIso}
-                    timeFormat={profile.timeFormat}
-                    onToggleComplete={toggleTaskCompletion}
-                    onStartTimer={startTaskTimer}
-                    onPauseTimer={pauseActiveTimer}
-                    onEditTask={openEditTaskDrawer}
-                  />
-
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#F0F3F9] pt-2.5 text-xs">
-                    <span className="font-semibold text-[#667085]">Schedule task:</span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
+            {filteredUnscheduledTasks.length === 0 ? (
+              <div className="p-6">
+                <EmptyState
+                  icon={<Inbox className="h-5 w-5" aria-hidden="true" />}
+                  title={
+                    searchQuery.trim()
+                      ? 'No results for this search'
+                      : hasActiveFilters
+                        ? 'No unscheduled tasks match these filters'
+                        : 'No unscheduled tasks'
+                  }
+                  description={
+                    searchQuery.trim()
+                      ? 'Try a different keyword or clear your search.'
+                      : hasActiveFilters
+                        ? 'Reset project or priority filters to view unscheduled tasks.'
+                        : 'All captured tasks have been scheduled or completed.'
+                  }
+                  action={
+                    searchQuery.trim() ? (
+                      <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
+                        Clear search
+                      </Button>
+                    ) : hasActiveFilters ? (
+                      <Button variant="secondary" size="sm" onClick={resetFilters}>
+                        Reset filters
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              </div>
+            ) : (
+              <div className="divide-y divide-[#F1F5F9]">
+                {filteredUnscheduledTasks.map((task) => (
+                  <div key={task.id}>
+                    <TaskRow
+                      task={task}
+                      project={projects.find((p) => p.id === task.projectId)}
+                      timeEntries={timeEntries}
+                      activeTimer={activeTimer}
+                      nowMs={nowMs}
+                      workspaceTodayIso={todayIso}
+                      timeFormat={profile.timeFormat}
+                      divided
+                      onToggleComplete={toggleTaskCompletion}
+                      onStartTimer={startTaskTimer}
+                      onPauseTimer={pauseActiveTimer}
+                      onEditTask={openEditTaskDrawer}
+                    />
+                    <div className="flex flex-wrap items-center justify-end gap-2 bg-[#F8FAFC] px-4 py-2 border-t border-[#F1F5F9]">
+                      <Button
+                        variant="ghost"
+                        size="sm"
                         onClick={() => scheduleTaskToDate(task.id, todayIso)}
-                        className="rounded-full bg-[#EDF2FE] px-3.5 py-1 text-xs font-bold text-[#2F65F6] hover:bg-[#DDE7FD] transition-colors cursor-pointer"
+                        className="h-7 text-xs text-[#2563EB]"
                       >
                         Move to Today
-                      </button>
-                      <button
-                        type="button"
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
                         onClick={() => scheduleTaskToDate(task.id, tomorrowIso)}
-                        className="rounded-full bg-white border border-[#E4E7EC] px-3.5 py-1 text-xs font-semibold text-[#1A1F2C] hover:bg-[#F8FAFD] transition-colors cursor-pointer"
+                        className="h-7 text-xs"
                       >
                         Move to Tomorrow
-                      </button>
+                      </Button>
                     </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
-      {/* ======================= TAB: OPEN TASKS (tab=all) ======================= */}
+      {/* ======================= TAB: OPEN TASKS ======================= */}
       {activeTab === 'all' && !(isLoadingData && tasks.length === 0) && (
-        <div className="space-y-5">
+        <div className="space-y-4 max-w-4xl">
           {filteredFlatTasks.length === 0 ? (
-            <div className="rounded-2xl border border-[#E4E7EC] bg-white p-8 shadow-xs">
-              <EmptyState
-                icon={<CheckCircle2 className="h-6 w-6 text-[#16845B]" aria-hidden="true" />}
-                title={
-                  searchQuery.trim()
-                    ? 'No results for this search'
-                    : hasActiveFilters
+            <EmptyState
+              icon={<CheckCircle2 className="h-5 w-5" aria-hidden="true" />}
+              title={
+                searchQuery.trim()
+                  ? 'No results for this search'
+                  : hasActiveFilters
                     ? 'No open tasks match these filters'
                     : 'No open tasks'
-                }
-                description={
-                  searchQuery.trim()
-                    ? 'Try a different keyword or clear your search.'
-                    : hasActiveFilters
+              }
+              description={
+                searchQuery.trim()
+                  ? 'Try a different keyword or clear your search.'
+                  : hasActiveFilters
                     ? 'Reset project or priority filters to view open tasks.'
                     : 'All tasks are currently completed or archived.'
-                }
-                action={
-                  searchQuery.trim() ? (
-                    <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
-                      Clear search
-                    </Button>
-                  ) : hasActiveFilters ? (
-                    <Button variant="secondary" size="sm" onClick={resetFilters}>
-                      Reset filters
-                    </Button>
-                  ) : undefined
-                }
-              />
-            </div>
+              }
+              action={
+                searchQuery.trim() ? (
+                  <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
+                    Clear search
+                  </Button>
+                ) : hasActiveFilters ? (
+                  <Button variant="secondary" size="sm" onClick={resetFilters}>
+                    Reset filters
+                  </Button>
+                ) : undefined
+              }
+            />
           ) : (
             (['high', 'medium', 'low'] as const).map((pri) => {
               const list = allTasksByPriority[pri];
               if (list.length === 0) return null;
 
+              const label =
+                pri === 'high' ? 'High priority' : pri === 'medium' ? 'Medium priority' : 'Low priority';
+
               return (
                 <section
                   key={pri}
-                  className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs space-y-3.5"
+                  className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[var(--shadow-card)]"
                 >
-                  <div className="flex items-center justify-between border-b border-[#F0F3F9] pb-3">
-                    <h2 className="text-sm font-bold uppercase tracking-wider text-[#1A1F2C]">
-                      {pri === 'high'
-                        ? 'High Priority'
-                        : pri === 'medium'
-                          ? 'Medium Priority'
-                          : 'Low Priority'}
-                    </h2>
-                    <span className="rounded-full bg-[#EDF2FE] px-2.5 py-0.5 text-xs font-bold text-[#2F65F6] tabular-nums-strict">
-                      {list.length}
+                  <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5 sm:px-5">
+                    <h2 className="text-[13px] font-semibold text-[#0F172A]">{label}</h2>
+                    <span className="text-xs text-[#64748B] tabular-nums-strict">
+                      {list.length} task{list.length === 1 ? '' : 's'}
                     </span>
                   </div>
-
-                  <div className="space-y-3">
+                  <div className="divide-y divide-[#F1F5F9]">
                     {list.map((task) => (
                       <TaskRow
                         key={task.id}
@@ -975,6 +867,7 @@ export function MyTasksPage() {
                         nowMs={nowMs}
                         workspaceTodayIso={todayIso}
                         timeFormat={profile.timeFormat}
+                        divided
                         onToggleComplete={toggleTaskCompletion}
                         onStartTimer={startTaskTimer}
                         onPauseTimer={pauseActiveTimer}
@@ -991,23 +884,23 @@ export function MyTasksPage() {
 
       {/* ======================= TAB: COMPLETED ======================= */}
       {activeTab === 'completed' && !(isLoadingData && tasks.length === 0) && (
-        <div className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
+        <div className="max-w-4xl">
           {filteredFlatTasks.length === 0 ? (
             <EmptyState
-              icon={<CheckCircle2 className="h-6 w-6 text-[#16845B]" aria-hidden="true" />}
+              icon={<CheckCircle2 className="h-5 w-5" aria-hidden="true" />}
               title={
                 searchQuery.trim()
                   ? 'No results for this search'
                   : hasActiveFilters
-                  ? 'No completed tasks match these filters'
-                  : 'No completed tasks found'
+                    ? 'No completed tasks match these filters'
+                    : 'No completed tasks found'
               }
               description={
                 searchQuery.trim()
                   ? 'Try a different keyword or clear your search.'
                   : hasActiveFilters
-                  ? 'Reset project or priority filters to see completed work.'
-                  : 'Completed tasks will appear here for historical review.'
+                    ? 'Reset project or priority filters to see completed work.'
+                    : 'Completed tasks appear here for historical review.'
               }
               action={
                 searchQuery.trim() ? (
@@ -1022,7 +915,7 @@ export function MyTasksPage() {
               }
             />
           ) : (
-            <div className="space-y-3">
+            <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[var(--shadow-card)] divide-y divide-[#F1F5F9]">
               {filteredFlatTasks.map((task) => (
                 <TaskRow
                   key={task.id}
@@ -1033,6 +926,7 @@ export function MyTasksPage() {
                   nowMs={nowMs}
                   workspaceTodayIso={todayIso}
                   timeFormat={profile.timeFormat}
+                  divided
                   onToggleComplete={toggleTaskCompletion}
                   onStartTimer={startTaskTimer}
                   onPauseTimer={pauseActiveTimer}
@@ -1046,23 +940,23 @@ export function MyTasksPage() {
 
       {/* ======================= TAB: ARCHIVED ======================= */}
       {activeTab === 'archived' && !(isLoadingData && tasks.length === 0) && (
-        <div className="rounded-2xl border border-[#E4E7EC] bg-white p-5 sm:p-6 shadow-xs">
+        <div className="max-w-4xl">
           {filteredFlatTasks.length === 0 ? (
             <EmptyState
-              icon={<Archive className="h-6 w-6 text-amber-600" aria-hidden="true" />}
+              icon={<Archive className="h-5 w-5" aria-hidden="true" />}
               title={
                 searchQuery.trim()
                   ? 'No results for this search'
                   : hasActiveFilters
-                  ? 'No archived tasks match these filters'
-                  : 'No archived tasks'
+                    ? 'No archived tasks match these filters'
+                    : 'No archived tasks'
               }
               description={
                 searchQuery.trim()
                   ? 'Try a different keyword or clear your search.'
                   : hasActiveFilters
-                  ? 'Reset project or priority filters to see archived tasks.'
-                  : 'Archived tasks appear here with their historical work sessions preserved.'
+                    ? 'Reset project or priority filters to see archived tasks.'
+                    : 'Archived tasks appear here with their historical work sessions preserved.'
               }
               action={
                 searchQuery.trim() ? (
@@ -1077,7 +971,7 @@ export function MyTasksPage() {
               }
             />
           ) : (
-            <div className="space-y-3">
+            <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[var(--shadow-card)] divide-y divide-[#F1F5F9]">
               {filteredFlatTasks.map((task) => (
                 <TaskRow
                   key={task.id}
@@ -1088,6 +982,7 @@ export function MyTasksPage() {
                   nowMs={nowMs}
                   workspaceTodayIso={todayIso}
                   timeFormat={profile.timeFormat}
+                  divided
                   onToggleComplete={toggleTaskCompletion}
                   onStartTimer={startTaskTimer}
                   onPauseTimer={pauseActiveTimer}
