@@ -57,10 +57,11 @@ describe('PWA Installation & Platform Detection', () => {
     const swContent = fs.readFileSync(swPath, 'utf-8');
 
     // Asserts cache version has been bumped
-    assert.ok(swContent.includes("const CACHE_NAME = 'mwp-shell-v5'"));
+    assert.ok(swContent.includes("const CACHE_NAME = 'mwp-shell-v6'"));
 
     // Asserts navigation requests are separated from subresource requests
     assert.ok(swContent.includes("request.mode === 'navigate'"));
+    assert.ok(swContent.includes("/settings/google-calendar"));
 
     // Asserts static assets under /assets/ are explicitly protected from returning index.html
     assert.ok(swContent.includes("url.pathname.startsWith('/assets/')"));

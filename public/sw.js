@@ -2,7 +2,7 @@
 // Handles static shell metadata caching, resilient offline support, and background Web Push notifications.
 // Never caches private Supabase data or auth sessions.
 
-const CACHE_NAME = 'mwp-shell-v5';
+const CACHE_NAME = 'mwp-shell-v6';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -67,18 +67,36 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Never cache API calls, Supabase endpoints, or cross-origin private data
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
+  // Never cache API calls, Supabase endpoints, Edge Function proxies, or cross-origin private data
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/functions/') ||
+    url.pathname.startsWith('/rest/')
+  ) {
     return;
   }
 
-  // 1. Navigation requests (HTML documents): Network-first with cached shell fallback
+  // Bypass service worker navigation caching for auth flows and OAuth callback returns
   if (request.mode === 'navigate') {
+    const isAuthOrOAuthCallback =
+      url.pathname.startsWith('/auth/') ||
+      (url.pathname.startsWith('/settings/google-calendar') &&
+        (url.searchParams.has('connected') ||
+          url.searchParams.has('error') ||
+          url.searchParams.has('code') ||
+          url.searchParams.has('state')));
+
+    if (isAuthOrOAuthCallback) {
+      event.respondWith(fetch(request));
+      return;
+    }
+
     event.respondWith(
       fetch(request)
         .then((response) => {
-          // Cache successful root shell navigation, but never cache dynamic auth callbacks
-          if (response && response.status === 200 && !url.pathname.startsWith('/auth/')) {
+          // Cache successful root shell navigation, keeping callback URLs uncached
+          if (response && response.status === 200) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('/', copy));
           }

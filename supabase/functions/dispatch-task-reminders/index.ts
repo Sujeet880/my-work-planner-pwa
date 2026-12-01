@@ -4,7 +4,7 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
 import { buildPushPayload } from 'https://esm.sh/@block65/webcrypto-web-push@2.0.0';
-import { corsHeaders } from '../_shared/cors.ts';
+import { constantTimeEqual, getCorsHeaders } from '../_shared/cors.ts';
 
 interface PushPayload {
   [key: string]: unknown;
@@ -15,6 +15,8 @@ interface PushPayload {
 }
 
 serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -22,9 +24,14 @@ serve(async (req: Request) => {
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+    const cronSecret = Deno.env.get('CRON_SECRET') || '';
     const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY') || '';
     const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY') || '';
-    const vapidSubject = Deno.env.get('VAPID_SUBJECT') || 'mailto:support@myworkplanner.local';
+    const rawVapidSubject = (Deno.env.get('VAPID_SUBJECT') || '').trim();
+    const vapidSubject =
+      rawVapidSubject.startsWith('mailto:') || rawVapidSubject.startsWith('https://')
+        ? rawVapidSubject
+        : 'mailto:support@myworkplanner.local';
 
     if (!supabaseUrl || !supabaseServiceKey) {
       return new Response(
@@ -44,12 +51,19 @@ serve(async (req: Request) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    // Optional user token verification
+    // Authenticate caller: Mode 2 scheduled dispatch requires service_role or CRON_SECRET;
+    // Mode 1 test push requires an authenticated Supabase user JWT.
     let callingUserId: string | null = null;
     const authHeader = req.headers.get('Authorization') || '';
+    const cronHeader = req.headers.get('x-cron-secret') || '';
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
 
-    if (token) {
+    const isServiceOrCronAuthorized =
+      constantTimeEqual(token, supabaseServiceKey) ||
+      (Boolean(cronSecret) &&
+        (constantTimeEqual(token, cronSecret) || constantTimeEqual(cronHeader.trim(), cronSecret)));
+
+    if (!isServiceOrCronAuthorized && token) {
       const { data: userData } = await adminClient.auth.getUser(token);
       if (userData?.user) {
         callingUserId = userData.user.id;
@@ -66,6 +80,13 @@ serve(async (req: Request) => {
     }
 
     const isTest = Boolean(requestBody.test);
+
+    if (!isTest && !isServiceOrCronAuthorized) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized: scheduled reminder dispatch requires service authorization.' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     // Helper: Send a web push notification to a specific subscription
     async function sendPush(
@@ -217,7 +238,6 @@ serve(async (req: Request) => {
     let sentCount = 0;
 
     for (const reminder of dueReminders) {
-      processedCount++;
       const task = Array.isArray(reminder.tasks) ? reminder.tasks[0] : reminder.tasks;
 
       // Ineligible task checks
@@ -229,9 +249,32 @@ serve(async (req: Request) => {
             last_error: 'Task completed, archived, or unscheduled',
             updated_at: new Date().toISOString(),
           })
-          .eq('id', reminder.id);
+          .eq('id', reminder.id)
+          .eq('status', 'scheduled');
+        processedCount++;
         continue;
       }
+
+      // Atomic overlap/dedup guard: only one concurrent dispatcher may claim 'scheduled' -> 'sent'
+      const claimedAt = new Date().toISOString();
+      const { data: claimedRow, error: claimErr } = await adminClient
+        .from('task_reminders')
+        .update({
+          status: 'sent',
+          sent_at: claimedAt,
+          attempt_count: (reminder.attempt_count || 0) + 1,
+          updated_at: claimedAt,
+        })
+        .eq('id', reminder.id)
+        .eq('status', 'scheduled')
+        .select('id')
+        .maybeSingle();
+
+      if (claimErr || !claimedRow) {
+        continue;
+      }
+
+      processedCount++;
 
       // Fetch user's push subscriptions
       const { data: userSubs } = await adminClient
@@ -262,19 +305,24 @@ serve(async (req: Request) => {
         }
       }
 
-      // Mark reminder as sent (or failed if attempts exceed threshold)
-      await adminClient
-        .from('task_reminders')
-        .update({
-          status: 'sent',
-          sent_at: new Date().toISOString(),
-          attempt_count: (reminder.attempt_count || 0) + 1,
-          last_error: userSubs && userSubs.length > 0
-            ? delivered ? null : 'All subscription endpoints failed'
-            : 'No active push subscriptions for user',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', reminder.id);
+      // Record delivery outcome on the already-claimed reminder row
+      const lastErrorNote =
+        userSubs && userSubs.length > 0
+          ? delivered
+            ? null
+            : 'All subscription endpoints failed'
+          : 'No active push subscriptions for user';
+
+      if (lastErrorNote) {
+        await adminClient
+          .from('task_reminders')
+          .update({
+            status: userSubs && userSubs.length > 0 ? 'failed' : 'sent',
+            last_error: lastErrorNote,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', reminder.id);
+      }
     }
 
     return new Response(

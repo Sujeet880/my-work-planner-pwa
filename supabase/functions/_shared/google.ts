@@ -28,6 +28,47 @@ export interface GoogleEventPayload {
   };
 }
 
+const BASE32HEX_EVENT_ID_REGEX = /^[a-v0-9]{5,1024}$/;
+
+/**
+ * Validates Google Calendar custom event ID compliance with RFC 2938 base32hex (`[a-v0-9]`, 5-1024 chars).
+ */
+export function isValidGoogleEventId(eventId: string): boolean {
+  return BASE32HEX_EVENT_ID_REGEX.test(eventId);
+}
+
+/**
+ * Parses a comma-separated list of deferred task UUIDs that must be excluded from
+ * automatic or manual calendar synchronization until explicitly cleared.
+ */
+export function parseDeferredTaskIds(rawCsv: string | null | undefined): Set<string> {
+  if (!rawCsv || typeof rawCsv !== 'string') return new Set();
+  const ids = new Set<string>();
+  for (const entry of rawCsv.split(',')) {
+    const trimmed = entry.trim().toLowerCase();
+    if (trimmed) {
+      ids.add(trimmed);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Builds a deterministic Google Calendar custom event ID from a canonical task UUID.
+ * Uses prefix `m0p` (`m`, `0`, `p` are all in `[a-v0-9]`) instead of `mwp` because `w` violates base32hex.
+ */
+export function buildDeterministicGoogleEventId(taskId: string): string {
+  const sanitized = String(taskId || '')
+    .replace(/-/g, '')
+    .toLowerCase()
+    .replace(/[^a-v0-9]/g, '');
+  const candidate = `m0p${sanitized}`;
+  if (!isValidGoogleEventId(candidate)) {
+    throw new Error(`Invalid task identifier for Google Calendar event ID: ${taskId}`);
+  }
+  return candidate;
+}
+
 /**
  * Exchanges an authorization code for access & refresh tokens.
  */
