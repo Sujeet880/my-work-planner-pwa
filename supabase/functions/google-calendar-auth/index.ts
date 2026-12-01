@@ -14,6 +14,7 @@ import { createOAuthState, decryptToken, encryptToken, verifyOAuthState } from '
 import {
   exchangeCodeForTokens,
   getGoogleAccountEmail,
+  parseDeferredTaskIds,
   revokeGoogleToken,
 } from '../_shared/google.ts';
 
@@ -207,40 +208,54 @@ serve(async (req: Request) => {
         return redirectWithParams({ error: 'connection_persistence_failed' });
       }
 
-      // Enqueue initial sync for existing scheduled tasks (Rule 9: First Connection)
-      const { data: scheduledTasks } = await adminClient
-        .from('tasks')
-        .select('*')
-        .eq('user_id', userId)
-        .eq('is_archived', false)
-        .not('scheduled_date', 'is', null);
+      const disableOAuthInitialSync =
+        (Deno.env.get('DISABLE_OAUTH_INITIAL_SYNC') || '').trim().toLowerCase() === 'true';
+      const deferredTaskIds = parseDeferredTaskIds(Deno.env.get('CALENDAR_DEFERRED_TASK_IDS'));
 
-      if (scheduledTasks && scheduledTasks.length > 0) {
-        for (const task of scheduledTasks) {
-          await adminClient.rpc('queue_calendar_sync_job', {
-            p_task_id: task.id,
-            p_operation: 'upsert',
-            p_payload: {
-              title: task.title,
-              description: task.description,
-              scheduled_date: task.scheduled_date,
-              scheduled_start_time: task.scheduled_start_time,
-              planned_duration_minutes: task.planned_duration_minutes,
+      // Enqueue initial sync only when auto-initial sync is enabled, excluding deferred backlog
+      // tasks and historical completed tasks without existing calendar mappings.
+      if (!disableOAuthInitialSync) {
+        const { data: scheduledTasks } = await adminClient
+          .from('tasks')
+          .select('*')
+          .eq('user_id', userId)
+          .eq('is_archived', false)
+          .not('scheduled_date', 'is', null);
+
+        const eligibleTasks = (scheduledTasks || []).filter(
+          (t: { id: string; status?: string | null }) =>
+            !deferredTaskIds.has(String(t.id).toLowerCase()) && t.status !== 'completed'
+        );
+
+        if (eligibleTasks.length > 0) {
+          const enqueuedTaskIds: string[] = [];
+          for (const task of eligibleTasks) {
+            await adminClient.rpc('queue_calendar_sync_job', {
+              p_task_id: task.id,
+              p_operation: 'upsert',
+              p_payload: {
+                title: task.title,
+                description: task.description,
+                scheduled_date: task.scheduled_date,
+                scheduled_start_time: task.scheduled_start_time,
+                planned_duration_minutes: task.planned_duration_minutes,
+              },
+              p_calendar_id: 'primary',
+              p_user_id: userId,
+            });
+            enqueuedTaskIds.push(task.id);
+          }
+
+          // Trigger immediate background sync scoped strictly to the newly enqueued eligible tasks
+          fetch(`${supabaseUrl}/functions/v1/google-calendar-sync`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${supabaseServiceKey}`,
+              'Content-Type': 'application/json',
             },
-            p_calendar_id: 'primary',
-            p_user_id: userId,
-          });
+            body: JSON.stringify({ userId, taskIds: enqueuedTaskIds }),
+          }).catch((err) => console.warn('Initial sync trigger error:', err));
         }
-
-        // Trigger immediate background sync
-        fetch(`${supabaseUrl}/functions/v1/google-calendar-sync`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${supabaseServiceKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ userId }),
-        }).catch((err) => console.warn('Initial sync trigger error:', err));
       }
 
       // Redirect user back to the exact initiating allowlisted application origin

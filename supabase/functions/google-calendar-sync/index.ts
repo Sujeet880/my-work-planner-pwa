@@ -11,6 +11,7 @@ import {
   deleteGoogleCalendarEvent,
   formatCalendarEvent,
   listGoogleCalendarEvents,
+  parseDeferredTaskIds,
   refreshGoogleAccessToken,
   updateGoogleCalendarEvent,
   type GoogleEventPayload,
@@ -255,10 +256,15 @@ serve(async (req: Request) => {
     }
 
     const retryFailed = body.retryFailed === true;
+    const requestedTaskId = typeof body.taskId === 'string' && body.taskId.trim() ? body.taskId.trim() : null;
+    const requestedTaskIds = Array.isArray(body.taskIds)
+      ? body.taskIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : null;
+    const deferredTaskIds = parseDeferredTaskIds(Deno.env.get('CALENDAR_DEFERRED_TASK_IDS'));
 
-    // If retryFailed is requested, reset failed jobs back to pending
+    // If retryFailed is requested, reset failed jobs back to pending (excluding deferred backlog)
     if (retryFailed && callingUserId) {
-      await adminClient
+      let retryQuery = adminClient
         .from('google_calendar_sync_jobs')
         .update({
           status: 'pending',
@@ -268,9 +274,23 @@ serve(async (req: Request) => {
         })
         .eq('user_id', callingUserId)
         .eq('status', 'failed');
+
+      if (requestedTaskId) {
+        retryQuery = retryQuery.eq('task_id', requestedTaskId);
+      } else if (requestedTaskIds && requestedTaskIds.length > 0) {
+        retryQuery = retryQuery.in('task_id', requestedTaskIds);
+      }
+
+      if (deferredTaskIds.size > 0) {
+        for (const deferredId of deferredTaskIds) {
+          retryQuery = retryQuery.neq('task_id', deferredId);
+        }
+      }
+
+      await retryQuery;
     }
 
-    // 2. Query Pending Jobs (scoped to user if callingUserId present, else batch of 50)
+    // 2. Query Pending Jobs (optionally scoped to a specific taskId / taskIds, never touching deferred backlog)
     let jobsQuery = adminClient
       .from('google_calendar_sync_jobs')
       .select('*')
@@ -281,6 +301,11 @@ serve(async (req: Request) => {
     if (callingUserId) {
       jobsQuery = jobsQuery.eq('user_id', callingUserId);
     }
+    if (requestedTaskId) {
+      jobsQuery = jobsQuery.eq('task_id', requestedTaskId);
+    } else if (requestedTaskIds && requestedTaskIds.length > 0) {
+      jobsQuery = jobsQuery.in('task_id', requestedTaskIds);
+    }
 
     const { data: rawJobs, error: jobsError } = await jobsQuery;
 
@@ -288,11 +313,23 @@ serve(async (req: Request) => {
       throw new Error(`Failed to query sync jobs: ${jobsError.message}`);
     }
 
-    const jobs = (rawJobs as SyncJobRow[]) || [];
+    const allQueriedJobs = (rawJobs as SyncJobRow[]) || [];
+    const jobs = allQueriedJobs.filter(
+      (job) => !job.task_id || !deferredTaskIds.has(job.task_id.toLowerCase())
+    );
+    const skippedDeferredCount = allQueriedJobs.length - jobs.length;
 
     if (jobs.length === 0) {
       return new Response(
-        JSON.stringify({ success: true, processedCount: 0, message: 'No pending sync jobs' }),
+        JSON.stringify({
+          success: true,
+          processedCount: 0,
+          skippedDeferredCount,
+          message:
+            skippedDeferredCount > 0
+              ? 'Only deferred backlog jobs exist; awaiting approval before sync'
+              : 'No pending sync jobs',
+        }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }

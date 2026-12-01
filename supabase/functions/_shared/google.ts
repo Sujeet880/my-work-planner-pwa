@@ -38,6 +38,22 @@ export function isValidGoogleEventId(eventId: string): boolean {
 }
 
 /**
+ * Parses a comma-separated list of deferred task UUIDs that must be excluded from
+ * automatic or manual calendar synchronization until explicitly cleared.
+ */
+export function parseDeferredTaskIds(rawCsv: string | null | undefined): Set<string> {
+  if (!rawCsv || typeof rawCsv !== 'string') return new Set();
+  const ids = new Set<string>();
+  for (const entry of rawCsv.split(',')) {
+    const trimmed = entry.trim().toLowerCase();
+    if (trimmed) {
+      ids.add(trimmed);
+    }
+  }
+  return ids;
+}
+
+/**
  * Builds a deterministic Google Calendar custom event ID from a canonical task UUID.
  * Uses prefix `m0p` (`m`, `0`, `p` are all in `[a-v0-9]`) instead of `mwp` because `w` violates base32hex.
  */

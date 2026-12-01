@@ -470,9 +470,13 @@ export function SignInPage() {
         </div>
 
         {/* Security / Privacy Footer */}
-        <div className="mt-8 flex items-center justify-center gap-2 text-center text-xs text-[#7E8B9B]">
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-2 text-center text-xs text-[#7E8B9B]">
           <Shield className="h-4 w-4 text-[#2F65F6]" />
           <span>PostgreSQL Row-Level Security &amp; End-to-End Encrypted Auth</span>
+          <span aria-hidden="true">·</span>
+          <Link to="/privacy" className="font-semibold text-[#2F65F6] hover:underline">
+            Privacy Policy
+          </Link>
         </div>
       </div>
     </div>

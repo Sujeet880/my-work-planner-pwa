@@ -19,6 +19,7 @@ import { createOAuthState, verifyOAuthState } from '../../supabase/functions/_sh
 import {
   buildDeterministicGoogleEventId,
   isValidGoogleEventId,
+  parseDeferredTaskIds,
 } from '../../supabase/functions/_shared/google.ts';
 import {
   PRODUCTION_APP_ORIGIN,
@@ -255,5 +256,27 @@ describe('P0 Issue F — Service Worker Callback Navigation & Secret Safety', ()
     assert.equal(syncFn.includes('default-fallback-key-for-my-work-planner-32'), false);
     assert.equal(syncFn.includes("payload.role === 'service_role'"), false);
     assert.ok(pushFn.includes('isServiceOrCronAuthorized'));
+    assert.ok(pushFn.includes(".eq('status', 'scheduled')"));
+  });
+
+  it('parses deferred backlog task IDs safely and verifies cron script & privacy route hygiene', () => {
+    const deferred = parseDeferredTaskIds(
+      ' 7C807B0E-FEBB-4D62-A8BF-DFADF1B42953 , fd2d1ad5-ce06-4a84-97a9-5a4634ae83a5 '
+    );
+    assert.equal(deferred.has('7c807b0e-febb-4d62-a8bf-dfadf1b42953'), true);
+    assert.equal(deferred.has('fd2d1ad5-ce06-4a84-97a9-5a4634ae83a5'), true);
+    assert.equal(parseDeferredTaskIds(undefined).size, 0);
+
+    const cronSql = fs.readFileSync(
+      path.resolve(process.cwd(), 'supabase/ops/schedule_task_reminders_cron.sql'),
+      'utf-8'
+    );
+    assert.ok(cronSql.includes('cron.unschedule'));
+    assert.ok(cronSql.includes('vault.decrypted_secrets'));
+    assert.ok(cronSql.includes('x-cron-secret'));
+    assert.equal(/sb_secret|eyJhbGci/i.test(cronSql), false);
+
+    const appSource = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf-8');
+    assert.ok(appSource.includes('path="/privacy"'));
   });
 });

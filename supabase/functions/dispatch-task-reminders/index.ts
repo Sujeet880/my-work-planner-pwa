@@ -238,7 +238,6 @@ serve(async (req: Request) => {
     let sentCount = 0;
 
     for (const reminder of dueReminders) {
-      processedCount++;
       const task = Array.isArray(reminder.tasks) ? reminder.tasks[0] : reminder.tasks;
 
       // Ineligible task checks
@@ -250,9 +249,32 @@ serve(async (req: Request) => {
             last_error: 'Task completed, archived, or unscheduled',
             updated_at: new Date().toISOString(),
           })
-          .eq('id', reminder.id);
+          .eq('id', reminder.id)
+          .eq('status', 'scheduled');
+        processedCount++;
         continue;
       }
+
+      // Atomic overlap/dedup guard: only one concurrent dispatcher may claim 'scheduled' -> 'sent'
+      const claimedAt = new Date().toISOString();
+      const { data: claimedRow, error: claimErr } = await adminClient
+        .from('task_reminders')
+        .update({
+          status: 'sent',
+          sent_at: claimedAt,
+          attempt_count: (reminder.attempt_count || 0) + 1,
+          updated_at: claimedAt,
+        })
+        .eq('id', reminder.id)
+        .eq('status', 'scheduled')
+        .select('id')
+        .maybeSingle();
+
+      if (claimErr || !claimedRow) {
+        continue;
+      }
+
+      processedCount++;
 
       // Fetch user's push subscriptions
       const { data: userSubs } = await adminClient
@@ -283,19 +305,24 @@ serve(async (req: Request) => {
         }
       }
 
-      // Mark reminder as sent (or failed if attempts exceed threshold)
-      await adminClient
-        .from('task_reminders')
-        .update({
-          status: 'sent',
-          sent_at: new Date().toISOString(),
-          attempt_count: (reminder.attempt_count || 0) + 1,
-          last_error: userSubs && userSubs.length > 0
-            ? delivered ? null : 'All subscription endpoints failed'
-            : 'No active push subscriptions for user',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', reminder.id);
+      // Record delivery outcome on the already-claimed reminder row
+      const lastErrorNote =
+        userSubs && userSubs.length > 0
+          ? delivered
+            ? null
+            : 'All subscription endpoints failed'
+          : 'No active push subscriptions for user';
+
+      if (lastErrorNote) {
+        await adminClient
+          .from('task_reminders')
+          .update({
+            status: userSubs && userSubs.length > 0 ? 'failed' : 'sent',
+            last_error: lastErrorNote,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', reminder.id);
+      }
     }
 
     return new Response(
