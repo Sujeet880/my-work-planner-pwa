@@ -66,25 +66,31 @@ export async function decryptToken(base64Ciphertext: string, secret: string): Pr
 }
 
 /**
- * Creates a signed/encrypted OAuth state token containing userId, nonce, and timestamp.
+ * Creates a signed/encrypted OAuth state token containing userId, nonce, timestamp,
+ * and optional validated initiating returnOrigin.
  */
-export async function createOAuthState(userId: string, secret: string): Promise<string> {
+export async function createOAuthState(
+  userId: string,
+  secret: string,
+  returnOrigin?: string
+): Promise<string> {
   const payload = JSON.stringify({
     userId,
     nonce: crypto.randomUUID(),
     timestamp: Date.now(),
+    ...(returnOrigin ? { returnOrigin } : {}),
   });
   return encryptToken(payload, secret);
 }
 
 /**
  * Verifies and decodes an OAuth state token.
- * Validates expiration (max 15 minutes) and extracts userId.
+ * Validates expiration (max 15 minutes) and extracts userId and optional returnOrigin.
  */
 export async function verifyOAuthState(
   stateString: string,
   secret: string
-): Promise<{ userId: string } | null> {
+): Promise<{ userId: string; returnOrigin?: string } | null> {
   try {
     const jsonStr = await decryptToken(stateString, secret);
     const parsed = JSON.parse(jsonStr);
@@ -97,7 +103,12 @@ export async function verifyOAuthState(
       return null;
     }
 
-    return { userId: parsed.userId };
+    return {
+      userId: parsed.userId,
+      ...(typeof parsed.returnOrigin === 'string' && parsed.returnOrigin
+        ? { returnOrigin: parsed.returnOrigin }
+        : {}),
+    };
   } catch (err) {
     console.error('Failed to verify OAuth state:', err);
     return null;

@@ -25,7 +25,11 @@ import type { DateFormatPreference, TimeFormatPreference } from '../../types/mod
 import { PWAInstallButton } from '../../components/pwa/PWAInstallButton';
 import { Button } from '../../components/ui/Button';
 import { FieldWrapper, Input, Select } from '../../components/ui/Field';
-import { pushService } from '../../services/pushService';
+import {
+  isPushSupported,
+  pushService,
+  validateVapidPublicKey,
+} from '../../services/pushService';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { NativeMiniTimerCard } from './components/NativeMiniTimerCard';
 
@@ -86,9 +90,13 @@ export function SettingsPage() {
     let isMounted = true;
     if (user?.id) {
       pushService.checkSubscriptionStatus(user.id).then((status) => {
-        if (isMounted) {
-          setNotificationPermission(status.permission);
-          setIsPushSubscribed(status.isSubscribed);
+        if (!isMounted) return;
+        setNotificationPermission(status.permission);
+        setIsPushSubscribed(status.isSubscribed);
+        if (status.hasLocalOnlySubscription) {
+          setPushStatusMessage(
+            'This browser has a local notification subscription that is not synced with the server. Click Enable Push Notifications to finish setup.'
+          );
         }
       });
     }
@@ -98,14 +106,29 @@ export function SettingsPage() {
   }, [user?.id]);
 
   const handleEnablePush = async () => {
+    if (!isPushSupported()) {
+      setNotificationPermission('unsupported');
+      setPushStatusMessage('Web Push is not supported in this browser or requires an HTTPS origin.');
+      return;
+    }
+
     if (!user?.id) {
       setPushStatusMessage('Sign in is required to enable push notifications.');
       return;
     }
 
-    const vapidKey = env.vapidPublicKey;
-    if (!vapidKey) {
-      setPushStatusMessage('VAPID public key is not configured.');
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'denied') {
+      setNotificationPermission('denied');
+      setPushStatusMessage(
+        'Notifications are blocked in your browser settings. Please allow notifications for this site and reload.'
+      );
+      return;
+    }
+
+    const vapidKey = env.vapidPublicKey ?? '';
+    const vapidCheck = validateVapidPublicKey(vapidKey);
+    if (!vapidCheck.valid) {
+      setPushStatusMessage(vapidCheck.reason || 'VAPID public key is not configured.');
       return;
     }
 
@@ -508,18 +531,42 @@ export function SettingsPage() {
                     variant="primary"
                     size="sm"
                     onClick={() => void handleEnablePush()}
-                    disabled={isSubscribing || notificationPermission === 'denied'}
+                    disabled={
+                      isSubscribing ||
+                      notificationPermission === 'denied' ||
+                      notificationPermission === 'unsupported'
+                    }
                     className="text-xs"
                   >
                     <Bell className="h-3.5 w-3.5" />
-                    <span>{isSubscribing ? 'Subscribing...' : 'Enable Push Notifications'}</span>
+                    <span>
+                      {isSubscribing
+                        ? 'Subscribing...'
+                        : notificationPermission === 'denied'
+                          ? 'Permission Blocked'
+                          : notificationPermission === 'unsupported'
+                            ? 'Unsupported'
+                            : 'Enable Push Notifications'}
+                    </span>
                   </Button>
                 )}
               </div>
             </div>
 
             {pushStatusMessage && (
-              <div className="rounded-xl border border-[#EDF2FE] bg-white p-3 text-xs font-medium text-[#2F65F6]">
+              <div
+                className={`rounded-xl border p-3 text-xs font-medium ${
+                  pushStatusMessage.startsWith('Failed') ||
+                  pushStatusMessage.startsWith('Test notification failed') ||
+                  pushStatusMessage.includes('not configured') ||
+                  pushStatusMessage.includes('blocked') ||
+                  pushStatusMessage.includes('not supported') ||
+                  pushStatusMessage.includes('malformed') ||
+                  pushStatusMessage.includes('Sign in')
+                    ? 'border-[#C2414B]/25 bg-[#FCE8E9] text-[#C2414B]'
+                    : 'border-[#EDF2FE] bg-white text-[#2F65F6]'
+                }`}
+              >
                 {pushStatusMessage}
               </div>
             )}

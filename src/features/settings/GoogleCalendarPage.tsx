@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -17,6 +17,15 @@ import { useAuth } from '../../context/AuthContext';
 import { calendarService } from '../../services/calendarService';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
+import {
+  clearPendingOAuthAttempt,
+  type GoogleOAuthFlowState,
+  mapOAuthCallbackErrorMessage,
+  readPendingOAuthAttempt,
+  writePendingOAuthAttempt,
+} from './googleCalendarOAuthHelpers';
+
+const CONNECT_TIMEOUT_MS = 15000;
 
 export function GoogleCalendarPage() {
   const {
@@ -29,8 +38,7 @@ export function GoogleCalendarPage() {
   const { isAuthenticated, user } = useAuth();
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const [isConnecting, setIsConnecting] = useState(false);
-  const [isVerifying, setIsVerifying] = useState(false);
+  const [oauthFlowState, setOauthFlowState] = useState<GoogleOAuthFlowState>('idle');
   const [disconnectModalOpen, setDisconnectModalOpen] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -39,13 +47,91 @@ export function GoogleCalendarPage() {
     message: string;
   } | null>(null);
 
+  const flowStateRef = useRef<GoogleOAuthFlowState>('idle');
+  flowStateRef.current = oauthFlowState;
+
+  const isConnecting = oauthFlowState === 'starting_auth' || oauthFlowState === 'redirecting';
+  const isVerifying = oauthFlowState === 'verifying';
+
   // Handle URL query parameters from OAuth callback redirect
   const connectedParam = searchParams.get('connected');
   const errorParam = searchParams.get('error');
 
+  const recoverInterruptedConnect = useCallback(
+    async (reasonMessage?: string) => {
+      if (typeof window !== 'undefined') {
+        clearPendingOAuthAttempt(window.sessionStorage);
+      }
+      setOauthFlowState('idle');
+      await refreshCalendarStatus().catch(() => {});
+      if (reasonMessage) {
+        setConnectError((prev) => prev || reasonMessage);
+      }
+    },
+    [refreshCalendarStatus]
+  );
+
+  // Recover cleanly if user navigated back or closed an external Google OAuth tab/window
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    if (!connectedParam && !errorParam) {
+      const pendingAttempt = readPendingOAuthAttempt(window.sessionStorage);
+      if (pendingAttempt) {
+        clearPendingOAuthAttempt(window.sessionStorage);
+        setOauthFlowState('idle');
+        refreshCalendarStatus().catch(() => {});
+      }
+    }
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted || flowStateRef.current === 'redirecting') {
+        recoverInterruptedConnect();
+      }
+    };
+
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (flowStateRef.current !== 'redirecting') return;
+
+      // Delay slightly so legitimate in-flight navigation isn't interrupted
+      window.setTimeout(() => {
+        if (flowStateRef.current === 'redirecting') {
+          recoverInterruptedConnect(
+            'Google authorization window was closed before completing. You can click Connect Google Calendar to try again.'
+          );
+        }
+      }, 350);
+    };
+
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+    };
+  }, [connectedParam, errorParam, recoverInterruptedConnect, refreshCalendarStatus]);
+
+  // Safety timeout if browser navigation or Edge Function stalls
+  useEffect(() => {
+    if (oauthFlowState !== 'starting_auth' && oauthFlowState !== 'redirecting') return;
+    const timerId = window.setTimeout(() => {
+      recoverInterruptedConnect(
+        'Connection request timed out before returning from Google. Please try connecting again.'
+      );
+    }, CONNECT_TIMEOUT_MS);
+    return () => window.clearTimeout(timerId);
+  }, [oauthFlowState, recoverInterruptedConnect]);
+
   useEffect(() => {
     if (errorParam) {
-      setConnectError(`OAuth callback error: ${decodeURIComponent(errorParam)}`);
+      if (typeof window !== 'undefined') {
+        clearPendingOAuthAttempt(window.sessionStorage);
+      }
+      setOauthFlowState('idle');
+      setConnectError(mapOAuthCallbackErrorMessage(errorParam));
       const next = new URLSearchParams(searchParams);
       next.delete('error');
       setSearchParams(next, { replace: true });
@@ -55,7 +141,10 @@ export function GoogleCalendarPage() {
   // Strict verification: verify actual connection record in DB before claiming connected
   useEffect(() => {
     if (connectedParam === 'true') {
-      setIsVerifying(true);
+      if (typeof window !== 'undefined') {
+        clearPendingOAuthAttempt(window.sessionStorage);
+      }
+      setOauthFlowState('verifying');
       const next = new URLSearchParams(searchParams);
       next.delete('connected');
       setSearchParams(next, { replace: true });
@@ -87,7 +176,7 @@ export function GoogleCalendarPage() {
             message: err instanceof Error ? err.message : 'Failed to verify connection status.',
           });
         } finally {
-          setIsVerifying(false);
+          setOauthFlowState('idle');
         }
       };
 
@@ -96,6 +185,7 @@ export function GoogleCalendarPage() {
   }, [connectedParam, refreshCalendarStatus, searchParams, setSearchParams, user?.id]);
 
   const handleConnect = async () => {
+    if (oauthFlowState !== 'idle') return;
     setConnectError(null);
     setVerificationNotice(null);
 
@@ -106,7 +196,7 @@ export function GoogleCalendarPage() {
       return;
     }
 
-    setIsConnecting(true);
+    setOauthFlowState('starting_auth');
     try {
       const res = await calendarService.getAuthorizationUrl();
       if (res.error || !res.url) {
@@ -114,16 +204,23 @@ export function GoogleCalendarPage() {
           res.error ||
             'Server-side Google OAuth is not configured on the server. Please verify your Supabase Edge Function secrets.'
         );
-        setIsConnecting(false);
+        setOauthFlowState('idle');
         return;
       }
+      if (typeof window !== 'undefined') {
+        writePendingOAuthAttempt(window.sessionStorage, window.location.origin);
+      }
+      setOauthFlowState('redirecting');
       // Redirect to Google OAuth consent screen
-      window.location.href = res.url;
+      window.location.assign(res.url);
     } catch (err) {
+      if (typeof window !== 'undefined') {
+        clearPendingOAuthAttempt(window.sessionStorage);
+      }
       setConnectError(
         err instanceof Error ? err.message : 'Failed to initiate Google Calendar connection'
       );
-      setIsConnecting(false);
+      setOauthFlowState('idle');
     }
   };
 
@@ -446,6 +543,30 @@ export function GoogleCalendarPage() {
                 </div>
               </div>
             </div>
+
+            {(calendarConnection.lastError || (calendarConnection.failedJobsCount ?? 0) > 0) && (
+              <div className="flex items-start justify-between gap-3 rounded-2xl border border-[#C2414B]/20 bg-[#FCE8E9] p-4 text-xs text-[#C2414B]">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C2414B]" />
+                  <div>
+                    <p className="font-bold text-[#C2414B]">Calendar Sync Diagnostic</p>
+                    <p className="mt-0.5 leading-relaxed text-[#C2414B]/90">
+                      {calendarConnection.lastError ||
+                        'Some calendar sync jobs failed during processing. Click Retry Sync below after verifying your connection.'}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => retryCalendarSync()}
+                  disabled={isSyncingCalendar}
+                  className="shrink-0 rounded-full text-xs font-semibold"
+                >
+                  Retry Sync
+                </Button>
+              </div>
+            )}
 
             {/* One-Way Sync Policy Reminder */}
             <div className="flex items-start gap-3 rounded-2xl border border-[#16845B]/20 bg-[#E8F5EF]/60 p-4 text-xs leading-relaxed text-[#1A1F2C]">

@@ -25,6 +25,7 @@ import { GoogleCalendarPage } from './features/settings/GoogleCalendarPage';
 import { NativeTimerConnectPage } from './features/settings/NativeTimerConnectPage';
 import { CalendarPage } from './features/calendar/CalendarPage';
 import { DesignSystemPreviewPage } from './features/design-system/DesignSystemPreviewPage';
+import { PrivacyPolicyPage } from './features/legal/PrivacyPolicyPage';
 
 function LoginRedirect() {
   const location = useLocation();
@@ -92,6 +93,7 @@ export default function App() {
               <Route path="/auth/reset-password" element={<ResetPasswordPage />} />
               <Route path="/invite/:token" element={<AcceptInvitationPage />} />
               <Route path="/settings/native-timer/connect" element={<NativeTimerConnectPage />} />
+              <Route path="/privacy" element={<PrivacyPolicyPage />} />
 
               {/* Client Portal Routes (Protected by ClientPortalRoute) */}
               <Route
