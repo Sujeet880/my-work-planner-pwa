@@ -4,7 +4,7 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
 import { buildPushPayload } from 'https://esm.sh/@block65/webcrypto-web-push@2.0.0';
-import { corsHeaders } from '../_shared/cors.ts';
+import { constantTimeEqual, getCorsHeaders } from '../_shared/cors.ts';
 
 interface PushPayload {
   [key: string]: unknown;
@@ -15,6 +15,8 @@ interface PushPayload {
 }
 
 serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -22,9 +24,14 @@ serve(async (req: Request) => {
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+    const cronSecret = Deno.env.get('CRON_SECRET') || '';
     const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY') || '';
     const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY') || '';
-    const vapidSubject = Deno.env.get('VAPID_SUBJECT') || 'mailto:support@myworkplanner.local';
+    const rawVapidSubject = (Deno.env.get('VAPID_SUBJECT') || '').trim();
+    const vapidSubject =
+      rawVapidSubject.startsWith('mailto:') || rawVapidSubject.startsWith('https://')
+        ? rawVapidSubject
+        : 'mailto:support@myworkplanner.local';
 
     if (!supabaseUrl || !supabaseServiceKey) {
       return new Response(
@@ -44,12 +51,19 @@ serve(async (req: Request) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    // Optional user token verification
+    // Authenticate caller: Mode 2 scheduled dispatch requires service_role or CRON_SECRET;
+    // Mode 1 test push requires an authenticated Supabase user JWT.
     let callingUserId: string | null = null;
     const authHeader = req.headers.get('Authorization') || '';
+    const cronHeader = req.headers.get('x-cron-secret') || '';
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
 
-    if (token) {
+    const isServiceOrCronAuthorized =
+      constantTimeEqual(token, supabaseServiceKey) ||
+      (Boolean(cronSecret) &&
+        (constantTimeEqual(token, cronSecret) || constantTimeEqual(cronHeader.trim(), cronSecret)));
+
+    if (!isServiceOrCronAuthorized && token) {
       const { data: userData } = await adminClient.auth.getUser(token);
       if (userData?.user) {
         callingUserId = userData.user.id;
@@ -66,6 +80,13 @@ serve(async (req: Request) => {
     }
 
     const isTest = Boolean(requestBody.test);
+
+    if (!isTest && !isServiceOrCronAuthorized) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized: scheduled reminder dispatch requires service authorization.' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     // Helper: Send a web push notification to a specific subscription
     async function sendPush(

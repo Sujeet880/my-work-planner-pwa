@@ -3,7 +3,13 @@
 
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
-import { corsHeaders } from '../_shared/cors.ts';
+import {
+  buildOAuthCallbackRedirectUrl,
+  getCorsHeaders,
+  getSafeProductionFallbackOrigin,
+  resolveAllowedOrigin,
+  resolveInitiatingAppOrigin,
+} from '../_shared/cors.ts';
 import { createOAuthState, decryptToken, encryptToken, verifyOAuthState } from '../_shared/crypto.ts';
 import {
   exchangeCodeForTokens,
@@ -11,7 +17,20 @@ import {
   revokeGoogleToken,
 } from '../_shared/google.ts';
 
+const REQUIRED_CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+
+function hasRequiredCalendarScope(scopeString: string | undefined): boolean {
+  if (!scopeString || typeof scopeString !== 'string') return false;
+  const scopes = new Set(scopeString.split(/\s+/).filter(Boolean));
+  return (
+    scopes.has(REQUIRED_CALENDAR_SCOPE) ||
+    scopes.has('https://www.googleapis.com/auth/calendar')
+  );
+}
+
 serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -29,49 +48,64 @@ serve(async (req: Request) => {
   const googleRedirectUri =
     Deno.env.get('GOOGLE_REDIRECT_URI') ||
     `${supabaseUrl}/functions/v1/google-calendar-auth/callback`;
-  const encryptionKey = Deno.env.get('ENCRYPTION_KEY') || googleClientSecret || 'default-fallback-key-for-my-work-planner-32';
-  const appBaseUrl = Deno.env.get('APP_BASE_URL') || 'http://localhost:3000';
+  const encryptionKey = Deno.env.get('ENCRYPTION_KEY') || googleClientSecret || '';
+  const configuredAppBaseUrl = Deno.env.get('APP_BASE_URL') || '';
+
+  if (!supabaseUrl || !supabaseServiceKey || !encryptionKey) {
+    return new Response(
+      JSON.stringify({ error: 'Server encryption or Supabase configuration is incomplete.' }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
 
   // Admin client for secure token operations
   const adminClient = createClient(supabaseUrl, supabaseServiceKey, {
-    auth: { persistSession: false },
+    auth: { persistSession: false, autoRefreshToken: false },
   });
 
   try {
     // -------------------------------------------------------------
     // ROUTE 1: OAuth Callback (GET /callback or path ending in /callback)
     // -------------------------------------------------------------
-    if (pathname.endsWith('/callback') || url.searchParams.has('code')) {
+    if (pathname.endsWith('/callback') || url.searchParams.has('code') || url.searchParams.has('error')) {
       const code = url.searchParams.get('code');
       const state = url.searchParams.get('state');
       const errorParam = url.searchParams.get('error');
 
+      // Always verify state first (when present) so even denial/error redirects return
+      // to the exact validated origin that initiated OAuth (prod PWA vs localhost dev).
+      const verifiedState = state ? await verifyOAuthState(state, encryptionKey) : null;
+      const callbackOrigin =
+        resolveAllowedOrigin(verifiedState?.returnOrigin) ||
+        resolveInitiatingAppOrigin({
+          requestOrigin: req.headers.get('Origin'),
+          referer: req.headers.get('Referer'),
+          configuredAppBaseUrl,
+        });
+
+      const redirectWithParams = (params: Record<string, string>) =>
+        Response.redirect(buildOAuthCallbackRedirectUrl(callbackOrigin, params), 302);
+
       if (errorParam) {
         console.warn('OAuth consent error from Google:', errorParam);
-        return Response.redirect(
-          `${appBaseUrl}/settings/google-calendar?error=${encodeURIComponent(errorParam)}`,
-          302
-        );
+        return redirectWithParams({ error: errorParam });
       }
 
       if (!code || !state) {
-        return Response.redirect(
-          `${appBaseUrl}/settings/google-calendar?error=missing_code_or_state`,
-          302
-        );
+        return redirectWithParams({ error: 'missing_code_or_state' });
       }
 
-      // Verify OAuth state token
-      const statePayload = await verifyOAuthState(state, encryptionKey);
-      if (!statePayload || !statePayload.userId) {
+      if (!verifiedState || !verifiedState.userId) {
         console.error('Invalid or expired OAuth state');
-        return Response.redirect(
-          `${appBaseUrl}/settings/google-calendar?error=invalid_or_expired_state`,
-          302
-        );
+        return redirectWithParams({ error: 'invalid_or_expired_state' });
       }
 
-      const userId = statePayload.userId;
+      if (!googleClientId || !googleClientSecret) {
+        console.error('Missing GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET in Edge Function env');
+        return redirectWithParams({ error: 'server_oauth_not_configured' });
+      }
+
+      const userId = verifiedState.userId;
 
       // Exchange code for tokens
       let tokenResponse;
@@ -84,13 +118,18 @@ serve(async (req: Request) => {
         );
       } catch (err) {
         console.error('Failed to exchange code for tokens:', err);
-        return Response.redirect(
-          `${appBaseUrl}/settings/google-calendar?error=token_exchange_failed`,
-          302
-        );
+        return redirectWithParams({ error: 'token_exchange_failed' });
       }
 
-      const { access_token, refresh_token, expires_in } = tokenResponse;
+      const { access_token, refresh_token, expires_in, scope } = tokenResponse;
+      if (!access_token) {
+        return redirectWithParams({ error: 'token_exchange_failed' });
+      }
+
+      if (!hasRequiredCalendarScope(scope)) {
+        console.warn('Google OAuth completed without calendar.events scope. Granted scope:', scope);
+        return redirectWithParams({ error: 'missing_calendar_scope' });
+      }
 
       // Fetch user email from Google
       let googleEmail: string | null = null;
@@ -102,10 +141,10 @@ serve(async (req: Request) => {
 
       // Encrypt and persist tokens using service_role admin client
       const expiresAt = new Date(Date.now() + (expires_in || 3600) * 1000).toISOString();
+      const encryptedAccess = await encryptToken(access_token, encryptionKey);
 
       if (refresh_token) {
         const encryptedRefresh = await encryptToken(refresh_token, encryptionKey);
-        const encryptedAccess = await encryptToken(access_token, encryptionKey);
 
         const { error: tokenError } = await adminClient
           .from('google_calendar_tokens')
@@ -119,16 +158,23 @@ serve(async (req: Request) => {
 
         if (tokenError) {
           console.error('Failed to store encrypted tokens:', tokenError);
-          return Response.redirect(
-            `${appBaseUrl}/settings/google-calendar?error=token_storage_failed`,
-            302
-          );
+          return redirectWithParams({ error: 'token_storage_failed' });
         }
       } else {
-        // Re-connection where Google didn't return a new refresh_token
-        // Update access token without wiping existing refresh token
-        const encryptedAccess = await encryptToken(access_token, encryptionKey);
-        await adminClient
+        // Re-connection where Google didn't return a new refresh_token:
+        // Verify a usable existing refresh token actually exists before claiming connected.
+        const { data: existingTokenRow, error: existingFetchError } = await adminClient
+          .from('google_calendar_tokens')
+          .select('user_id, encrypted_refresh_token')
+          .eq('user_id', userId)
+          .maybeSingle();
+
+        if (existingFetchError || !existingTokenRow?.encrypted_refresh_token) {
+          console.error('OAuth callback missing refresh_token and no stored refresh token exists:', existingFetchError);
+          return redirectWithParams({ error: 'missing_refresh_token' });
+        }
+
+        const { error: updateTokenError } = await adminClient
           .from('google_calendar_tokens')
           .update({
             encrypted_access_token: encryptedAccess,
@@ -136,9 +182,14 @@ serve(async (req: Request) => {
             updated_at: new Date().toISOString(),
           })
           .eq('user_id', userId);
+
+        if (updateTokenError) {
+          console.error('Failed to update encrypted access token:', updateTokenError);
+          return redirectWithParams({ error: 'token_storage_failed' });
+        }
       }
 
-      // Upsert connection metadata
+      // Upsert connection metadata and fail explicitly if persistence fails
       const { error: connError } = await adminClient
         .from('google_calendar_connections')
         .upsert({
@@ -153,6 +204,7 @@ serve(async (req: Request) => {
 
       if (connError) {
         console.error('Failed to upsert connection status:', connError);
+        return redirectWithParams({ error: 'connection_persistence_failed' });
       }
 
       // Enqueue initial sync for existing scheduled tasks (Rule 9: First Connection)
@@ -191,11 +243,8 @@ serve(async (req: Request) => {
         }).catch((err) => console.warn('Initial sync trigger error:', err));
       }
 
-      // Redirect user back to application with success flag
-      return Response.redirect(
-        `${appBaseUrl}/settings/google-calendar?connected=true`,
-        302
-      );
+      // Redirect user back to the exact initiating allowlisted application origin
+      return redirectWithParams({ connected: 'true' });
     }
 
     // -------------------------------------------------------------
@@ -249,11 +298,18 @@ serve(async (req: Request) => {
         );
       }
 
-      // Generate signed, expiring state token tied to this user
-      const state = await createOAuthState(user.id, encryptionKey);
+      const validatedReturnOrigin = resolveInitiatingAppOrigin({
+        returnOrigin: typeof body.returnOrigin === 'string' ? body.returnOrigin : null,
+        requestOrigin: req.headers.get('Origin'),
+        referer: req.headers.get('Referer'),
+        configuredAppBaseUrl: getSafeProductionFallbackOrigin(configuredAppBaseUrl),
+      });
+
+      // Generate signed, expiring state token tied to this user and validated origin
+      const state = await createOAuthState(user.id, encryptionKey, validatedReturnOrigin);
 
       const scopes = [
-        'https://www.googleapis.com/auth/calendar.events',
+        REQUIRED_CALENDAR_SCOPE,
         'https://www.googleapis.com/auth/userinfo.email',
       ].join(' ');
 
@@ -271,6 +327,7 @@ serve(async (req: Request) => {
         JSON.stringify({
           url: authUrl,
           redirectUri: googleRedirectUri,
+          returnOrigin: validatedReturnOrigin,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -280,12 +337,11 @@ serve(async (req: Request) => {
     // ROUTE 3: Disconnect Google Calendar
     // -------------------------------------------------------------
     if (action === 'disconnect') {
-      // Optional: attempt Google revoke if access token exists
       const { data: tokenRow } = await adminClient
         .from('google_calendar_tokens')
         .select('encrypted_refresh_token')
         .eq('user_id', user.id)
-        .single();
+        .maybeSingle();
 
       if (tokenRow?.encrypted_refresh_token) {
         try {

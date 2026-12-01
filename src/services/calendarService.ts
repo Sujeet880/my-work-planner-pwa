@@ -7,6 +7,7 @@ import {
   FunctionsRelayError,
 } from '@supabase/supabase-js';
 import { getSupabaseBrowserClient } from '../lib/supabaseClient';
+import { getAppBaseUrl } from '../lib/redirectUrl';
 import type { CalendarConnection, Task } from '../types/models';
 
 /**
@@ -200,8 +201,9 @@ export const calendarService = {
     }
 
     try {
+      const returnOrigin = getAppBaseUrl();
       const { data, error } = await supabase.functions.invoke('google-calendar-auth', {
-        body: { action: 'get-auth-url' },
+        body: { action: 'get-auth-url', returnOrigin },
       });
 
       if (error) {
@@ -317,6 +319,8 @@ export const calendarService = {
   async triggerSync(options?: { retryFailed?: boolean }): Promise<{
     success: boolean;
     processedCount?: number;
+    succeededCount?: number;
+    failedCount?: number;
     error: string | null;
   }> {
     const supabase = getSupabaseBrowserClient();
@@ -334,10 +338,20 @@ export const calendarService = {
         return { success: false, error: detail };
       }
 
+      const failedCount = typeof data?.failedCount === 'number' ? data.failedCount : 0;
+      const succeededCount = typeof data?.succeededCount === 'number' ? data.succeededCount : 0;
+      const reportedError =
+        data?.error ??
+        (failedCount > 0
+          ? `${failedCount} sync job(s) failed. Review the diagnostic details below.`
+          : null);
+
       return {
-        success: data?.success ?? false,
+        success: (data?.success ?? false) && failedCount === 0,
         processedCount: data?.processedCount ?? 0,
-        error: data?.error ?? null,
+        succeededCount,
+        failedCount,
+        error: reportedError,
       };
     } catch (err) {
       const detail = await parseEdgeFunctionError(err);

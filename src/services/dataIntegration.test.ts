@@ -106,7 +106,11 @@ describe('Task & Project Service Domain Mappings & Business Rules', () => {
   });
 
   it('Today & Upcoming Scheduling Rules classify tasks accurately', () => {
-    const todayIso = getLocalDateISO();
+    // Use a controlled reference clock so upcoming-date classification remains deterministic regardless of wall-clock date
+    const referenceDate = new Date(2026, 10, 24, 9, 0, 0);
+    const todayIso = getLocalDateISO(referenceDate);
+    const nextWeekDate = new Date(2026, 10, 24 + 7, 9, 0, 0);
+    const upcomingIso = getLocalDateISO(nextWeekDate);
 
     const todayTask = mapTaskFromRow({
       id: 'task-today',
@@ -139,7 +143,7 @@ describe('Task & Project Service Domain Mappings & Business Rules', () => {
       description: null,
       priority: 'medium',
       status: 'todo',
-      scheduled_date: '2026-12-01',
+      scheduled_date: upcomingIso,
       scheduled_start_time: null,
       planned_duration_minutes: 120,
       reminder_offset_minutes: null,
@@ -154,7 +158,8 @@ describe('Task & Project Service Domain Mappings & Business Rules', () => {
       updated_at: '2026-11-21T00:00:00Z',
     });
 
-    assert.equal(todayTask.scheduledDate, todayIso);
+    assert.equal(todayTask.scheduledDate, '2026-11-24');
+    assert.equal(upcomingTask.scheduledDate, '2026-12-01');
     assert.equal(upcomingTask.scheduledDate! > todayIso, true);
   });
 

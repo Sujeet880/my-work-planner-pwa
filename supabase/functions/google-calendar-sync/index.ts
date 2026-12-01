@@ -3,9 +3,10 @@
 
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
-import { corsHeaders } from '../_shared/cors.ts';
+import { constantTimeEqual, getCorsHeaders } from '../_shared/cors.ts';
 import { decryptToken } from '../_shared/crypto.ts';
 import {
+  buildDeterministicGoogleEventId,
   createGoogleCalendarEvent,
   deleteGoogleCalendarEvent,
   formatCalendarEvent,
@@ -56,27 +57,35 @@ interface DbTaskRow {
 }
 
 serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
   const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  const cronSecret = Deno.env.get('CRON_SECRET') || '';
   const googleClientId = Deno.env.get('GOOGLE_CLIENT_ID') || '';
   const googleClientSecret = Deno.env.get('GOOGLE_CLIENT_SECRET') || '';
-  const encryptionKey =
-    Deno.env.get('ENCRYPTION_KEY') ||
-    googleClientSecret ||
-    'default-fallback-key-for-my-work-planner-32';
+  const encryptionKey = Deno.env.get('ENCRYPTION_KEY') || googleClientSecret || '';
+
+  if (!supabaseUrl || !supabaseServiceKey || !encryptionKey) {
+    return new Response(
+      JSON.stringify({ error: 'Server encryption or Supabase configuration is incomplete.' }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
 
   const adminClient = createClient(supabaseUrl, supabaseServiceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
   try {
-    // 1. Authenticate Request
+    // 1. Authenticate Request (strictly verified service_role/cron key or Supabase Auth user JWT)
     const authHeader = req.headers.get('Authorization') || req.headers.get('authorization') || '';
-    if (!authHeader) {
+    const cronHeader = req.headers.get('x-cron-secret') || '';
+    if (!authHeader && !cronHeader) {
       return new Response(JSON.stringify({ error: 'Missing Authorization header' }), {
         status: 401,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -85,25 +94,10 @@ serve(async (req: Request) => {
 
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
     let callingUserId: string | null = null;
-    let isServiceRole = Boolean(supabaseServiceKey && token === supabaseServiceKey);
-
-    if (!isServiceRole) {
-      try {
-        const parts = token.split('.');
-        if (parts.length === 3) {
-          let base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-          while (base64.length % 4) {
-            base64 += '=';
-          }
-          const payload = JSON.parse(atob(base64));
-          if (payload.role === 'service_role') {
-            isServiceRole = true;
-          }
-        }
-      } catch {
-        // Continue to user token verification
-      }
-    }
+    const isServiceRole =
+      constantTimeEqual(token, supabaseServiceKey) ||
+      (Boolean(cronSecret) &&
+        (constantTimeEqual(token, cronSecret) || constantTimeEqual(cronHeader.trim(), cronSecret)));
 
     let body: Record<string, unknown> = {};
     if (req.method === 'POST') {
@@ -388,6 +382,9 @@ serve(async (req: Request) => {
 
       const userTimezone = profile?.timezone || 'Asia/Kolkata';
       const defaultDuration = profile?.default_event_duration_minutes || 60;
+      let userFailedCount = 0;
+      let lastUserJobError: string | null = null;
+      let userRequiresReauth = false;
 
       // Process each job sequentially
       for (const job of userJobs) {
@@ -558,7 +555,7 @@ serve(async (req: Request) => {
 
             // Deterministic Google Event ID based on canonical Task UUID (RFC2938 base32hex: [a-v0-9])
             const taskId = job.task_id as string;
-            const deterministicEventId = `mwp${taskId.replace(/-/g, '').toLowerCase()}`;
+            const deterministicEventId = buildDeterministicGoogleEventId(taskId);
 
             const extendedPayload: GoogleEventPayload = {
               ...eventPayload,
@@ -671,11 +668,26 @@ serve(async (req: Request) => {
           }
         } catch (jobErr: unknown) {
           totalFailed++;
+          userFailedCount++;
           const errorMessage = jobErr instanceof Error ? jobErr.message : String(jobErr);
+          lastUserJobError = errorMessage;
           console.error(`Sync job ${job.id} failed:`, errorMessage);
 
+          const isInsufficientScope =
+            errorMessage.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT') ||
+            errorMessage.includes('insufficientPermissions') ||
+            errorMessage.includes('failed (401)');
+          const isPermanentClientError =
+            isInsufficientScope ||
+            errorMessage.includes('failed (400)') ||
+            errorMessage.includes('failed (403)');
+
+          if (isInsufficientScope) {
+            userRequiresReauth = true;
+          }
+
           const nextRetry = (job.retry_count || 0) + 1;
-          const isMaxExceeded = nextRetry >= (job.max_retries || 5);
+          const isMaxExceeded = isPermanentClientError || nextRetry >= (job.max_retries || 5);
 
           await adminClient
             .from('google_calendar_sync_jobs')
@@ -699,11 +711,16 @@ serve(async (req: Request) => {
         }
       }
 
-      // Update last_sync_at on connection
+      // Update connection sync metadata and error diagnostics atomically
       await adminClient
         .from('google_calendar_connections')
         .update({
+          ...(userRequiresReauth ? { status: 'needs_reauth' } : {}),
           last_sync_at: new Date().toISOString(),
+          last_error:
+            userFailedCount > 0
+              ? lastUserJobError || `${userFailedCount} sync job(s) encountered errors.`
+              : null,
           updated_at: new Date().toISOString(),
         })
         .eq('user_id', userId);
