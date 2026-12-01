@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Folder, Pause, Play, Square, Timer } from 'lucide-react';
+import { ExternalLink, Focus, Pause, Play, Square, Timer } from 'lucide-react';
 import type { ActiveTimerState, Project, Task } from '../../../types/models';
 import { formatClockHHMMSS, formatDuration } from '../../../lib/timeMath';
 import { Button } from '../../../components/ui/Button';
@@ -35,140 +35,163 @@ export function ActiveTaskCard({
   if (activeTimer && activeTask) {
     return (
       <section
-        aria-label="Active Focus Session"
-        className={`rounded-xl border bg-white p-4 shadow-[var(--shadow-card)] ${
-          isRunning ? 'border-[#93C5FD]' : 'border-[#E2E8F0]'
-        }`}
+        aria-label="Focus Session"
+        className="rounded-[18px] border border-[#DCE6FA] bg-gradient-to-br from-[#F8FAFF] via-[#FFFFFF] to-[#EFF4FF] p-5 shadow-[var(--shadow-card)]"
       >
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-[#1D4ED8]">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  isRunning
-                    ? 'bg-[#2563EB] animate-pulse'
-                    : isPaused
-                      ? 'bg-[#92400E]'
-                      : 'bg-[#475569]'
-                }`}
-              />
-              <span className={isPaused ? 'text-[#92400E]' : 'text-[#1D4ED8]'}>
-                {isRunning
-                  ? 'Running · active session (unsaved)'
-                  : isPaused
-                    ? 'Paused · prior segment saved'
-                    : 'Recovering session'}
-              </span>
-            </div>
-
-            <h2 className="mt-1 truncate text-base font-semibold text-[#0F172A]">
-              <Link
-                to={`/tasks/${activeTask.id}`}
-                className="hover:text-[#2563EB] transition-colors"
-              >
-                {activeTask.title}
-              </Link>
-            </h2>
-
-            {activeProject && (
-              <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[#64748B]">
-                <Folder className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{activeProject.name}</span>
-              </div>
-            )}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-medium text-[#52617D]">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#E8EEFC] text-[#2563EB]">
+              <Focus className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+            <span className={isPaused ? 'font-semibold text-[#92400E]' : 'text-[#52617D]'}>
+              {isRunning
+                ? 'Focus session'
+                : isPaused
+                  ? 'Paused · prior segment saved'
+                  : 'Recovering session'}
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
-            <div
-              data-testid="active-timer-clock"
-              className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#0F172A] tabular-nums-strict"
+          <Link
+            to={`/tasks/${activeTask.id}`}
+            aria-label={`View task details for ${activeTask.title}`}
+            title="View task details"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[#52617D] hover:bg-white/80 hover:text-[#101632] transition-colors"
+          >
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+
+        <h2 className="mt-2.5 truncate text-[16px] font-semibold leading-snug text-[#101632]">
+          <Link
+            to={`/tasks/${activeTask.id}`}
+            className="hover:text-[#2563EB] transition-colors"
+          >
+            {activeTask.title}
+          </Link>
+        </h2>
+
+        {activeProject && (
+          <div className="mt-1 flex items-center gap-1.5 text-xs text-[#52617D]">
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: activeProject.color }}
+              aria-hidden="true"
+            />
+            <span className="truncate">{activeProject.name}</span>
+          </div>
+        )}
+
+        <div
+          data-testid="active-timer-clock"
+          className="mt-3 text-[34px] sm:text-[38px] font-semibold leading-none tracking-tight text-[#101632] tabular-nums-strict"
+        >
+          {formatClockHHMMSS(activeElapsedSeconds)}
+        </div>
+
+        <div className="mt-5 flex items-center gap-2.5">
+          {isRunning ? (
+            <button
+              type="button"
+              onClick={onPause}
+              aria-label="Pause active focus session"
+              title="Pause"
+              className="flex h-10.5 w-13 shrink-0 items-center justify-center rounded-full border border-[#DCE6FA] bg-white text-[#2563EB] shadow-[var(--shadow-card)] hover:bg-[#EFF4FF] active:bg-[#E8EEFC] transition-colors cursor-pointer"
             >
-              {formatClockHHMMSS(activeElapsedSeconds)}
-            </div>
+              <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
+            </button>
+          ) : (
+            <Button
+              variant="primary"
+              size="md"
+              onClick={onResume}
+              aria-label="Resume active focus session"
+              className="flex-1 rounded-full h-10.5 font-semibold"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+              <span>Resume</span>
+            </Button>
+          )}
 
-            <div className="flex items-center gap-2">
-              {isRunning ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={onPause}
-                  aria-label="Pause active focus session"
-                >
-                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Pause</span>
-                </Button>
-              ) : (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={onResume}
-                  aria-label="Resume active focus session"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                  <span>Resume</span>
-                </Button>
-              )}
-
-              <Button
-                variant={isRunning ? 'primary' : 'secondary'}
-                size="sm"
-                onClick={onStop}
-                aria-label="Stop and save focus session"
-              >
-                <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-                <span>Stop &amp; save</span>
-              </Button>
-            </div>
-          </div>
+          <Button
+            variant={isRunning ? 'primary' : 'secondary'}
+            size="md"
+            onClick={onStop}
+            aria-label="Stop and save focus session"
+            className="flex-1 rounded-full h-10.5 font-semibold"
+          >
+            <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+            <span>Stop &amp; save</span>
+          </Button>
         </div>
       </section>
     );
   }
 
-  // Idle State: Grounded compact focus strip
+  // Adaptive compact Idle State (no giant empty 00:00:00 timer)
   return (
     <section
       aria-label="Focus Session"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[var(--shadow-card)]"
+      className="rounded-[18px] border border-[#DCE6FA] bg-gradient-to-br from-[#F8FAFF] via-[#FFFFFF] to-[#EFF4FF] p-4 sm:p-5 shadow-[var(--shadow-card)]"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F1F5F9] text-[#475569]">
-          <Timer className="h-4 w-4" aria-hidden="true" />
-        </div>
-        <div className="min-w-0">
-          <div className="text-xs text-[#64748B]">
-            {quickStartCandidate ? 'Suggested focus' : 'No active timer'}
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#E8EEFC] text-[#2563EB]">
+            <Timer className="h-4.5 w-4.5" aria-hidden="true" />
           </div>
-          <div className="truncate text-sm font-medium text-[#0F172A]">
-            {quickStartCandidate
-              ? `${quickStartCandidate.title}${quickStartProject ? ` · ${quickStartProject.name}` : ''}${
-                  quickStartCandidate.plannedDurationMinutes
-                    ? ` (${formatDuration(quickStartCandidate.plannedDurationMinutes * 60)})`
-                    : ''
-                }`
-              : 'Pick an open task to start tracking time'}
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-medium text-[#52617D]">
+              {quickStartCandidate ? 'Suggested focus' : 'No active timer'}
+            </div>
+            <div className="mt-0.5 truncate text-sm font-semibold text-[#101632]">
+              {quickStartCandidate
+                ? quickStartCandidate.title
+                : 'Pick an open task to start tracking'}
+            </div>
+            {quickStartCandidate && (quickStartProject || quickStartCandidate.plannedDurationMinutes) && (
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#52617D]">
+                {quickStartProject && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: quickStartProject.color }}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate max-w-[140px]">{quickStartProject.name}</span>
+                  </span>
+                )}
+                {quickStartCandidate.plannedDurationMinutes && (
+                  <span className="tabular-nums-strict">
+                    {formatDuration(quickStartCandidate.plannedDurationMinutes * 60)}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
 
-      {quickStartCandidate ? (
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => onStartFocus(quickStartCandidate.id)}
-          aria-label={`Start focus session for ${quickStartCandidate.title}`}
-        >
-          <Play className="h-3 w-3 fill-current text-[#2563EB]" aria-hidden="true" />
-          <span>Start focus</span>
-        </Button>
-      ) : (
-        <Link
-          to="/tasks?tab=all"
-          className="text-xs font-medium text-[#2563EB] hover:underline"
-        >
-          Open Tasks
-        </Link>
-      )}
+      <div className="mt-3.5 flex items-center justify-end">
+        {quickStartCandidate ? (
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => onStartFocus(quickStartCandidate.id)}
+            aria-label={`Start focus session for ${quickStartCandidate.title}`}
+            className="w-full sm:w-auto rounded-xl h-9 px-4 font-semibold"
+          >
+            <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+            <span>Start focus</span>
+          </Button>
+        ) : (
+          <Link
+            to="/tasks"
+            className="text-xs font-semibold text-[#2563EB] hover:underline"
+          >
+            Browse tasks →
+          </Link>
+        )}
+      </div>
     </section>
   );
 }

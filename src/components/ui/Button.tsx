@@ -20,11 +20,11 @@ const variantClasses: Record<ButtonVariant, string> = {
   primary:
     'bg-[#2563EB] text-white border border-[#2563EB] hover:bg-[#1D4ED8] hover:border-[#1D4ED8] active:bg-[#1E40AF] shadow-[var(--shadow-card)] disabled:opacity-50',
   secondary:
-    'bg-white text-[#0F172A] border border-[#CBD5E1] hover:bg-[#F1F5F9] active:bg-[#E2E8F0] shadow-[var(--shadow-card)] disabled:opacity-50',
+    'bg-white text-[#101632] border border-[#E6EBF3] hover:bg-[#F5F7FC] hover:border-[#CBD5E1] active:bg-[#E8EEFC] shadow-[var(--shadow-card)] disabled:opacity-50',
   outline:
-    'bg-transparent text-[#0F172A] border border-[#CBD5E1] hover:bg-[#F1F5F9] active:bg-[#E2E8F0] disabled:opacity-50',
+    'bg-transparent text-[#101632] border border-[#CBD5E1] hover:bg-[#F5F7FC] active:bg-[#E8EEFC] disabled:opacity-50',
   ghost:
-    'bg-transparent text-[#475569] border border-transparent hover:bg-[#F1F5F9] hover:text-[#0F172A] active:bg-[#E2E8F0] disabled:opacity-50',
+    'bg-transparent text-[#52617D] border border-transparent hover:bg-[#F5F7FC] hover:text-[#101632] active:bg-[#E8EEFC] disabled:opacity-50',
   destructive:
     'bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA] hover:bg-[#FECACA] active:bg-[#FCA5A5] disabled:opacity-50',
   success:
@@ -32,10 +32,10 @@ const variantClasses: Record<ButtonVariant, string> = {
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: 'h-8 px-3 text-xs font-medium rounded-lg gap-1.5',
-  md: 'h-9.5 px-3.5 text-[13px] font-medium rounded-lg gap-2',
-  lg: 'h-10.5 px-4 text-sm font-medium rounded-lg gap-2',
-  icon: 'h-9 w-9 p-0 rounded-lg justify-center',
+  sm: 'h-8.5 px-3 text-xs font-medium rounded-[10px] gap-1.5',
+  md: 'h-10 px-4 text-[13px] font-medium rounded-[10px] gap-2',
+  lg: 'h-11 px-4.5 text-sm font-medium rounded-xl gap-2',
+  icon: 'h-9.5 w-9.5 p-0 rounded-[10px] justify-center',
 };
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(

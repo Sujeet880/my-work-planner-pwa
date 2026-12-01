@@ -1,64 +1,50 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Loader2, Plus } from 'lucide-react';
 import type { ActiveTimerState, Profile, Project, Task, TimeEntry } from '../../../types/models';
 import type { TodayTaskEntry } from '../../../services/dailyPlanning';
-import { TaskRow } from '../../../components/tasks/TaskRow';
+import { TodayTaskRow } from './TodayTaskRow';
 import { Button } from '../../../components/ui/Button';
 import { ErrorState, LoadingSkeleton, StaleDataBanner } from '../../../components/ui/StateViews';
 
-export type DashboardFilter = 'all' | 'todo' | 'in_progress' | 'completed';
-
 export interface TodayTaskListProps {
   todayEntries: TodayTaskEntry[];
-  filteredEntries: TodayTaskEntry[];
   overdueEntries: Task[];
   projects: Project[];
   timeEntries: TimeEntry[];
   activeTimer: ActiveTimerState | null;
   nowMs: number;
-  statusFilter: DashboardFilter;
-  todoCount: number;
-  inProgressCount: number;
   completedCount: number;
   timeFormat: Profile['timeFormat'];
   todayIso: string;
   isLoading: boolean;
   dataError: string | null;
-  searchQuery?: string;
-  onClearSearch?: () => void;
   onRetry: () => void;
-  onStatusFilterChange: (filter: DashboardFilter) => void;
   onToggleComplete: (taskId: string) => void;
   onStartTimer: (taskId: string) => void;
   onPauseTimer: () => void;
+  onResumeTimer: () => void;
   onEditTask: (task: Task) => void;
   onQuickAdd: (title: string) => Promise<boolean>;
 }
 
 export function TodayTaskList({
   todayEntries,
-  filteredEntries,
   overdueEntries,
   projects,
   timeEntries,
   activeTimer,
   nowMs,
-  statusFilter,
-  todoCount,
-  inProgressCount,
   completedCount,
   timeFormat,
   todayIso,
   isLoading,
   dataError,
-  searchQuery = '',
-  onClearSearch,
   onRetry,
-  onStatusFilterChange,
   onToggleComplete,
   onStartTimer,
   onPauseTimer,
+  onResumeTimer,
   onEditTask,
   onQuickAdd,
 }: TodayTaskListProps) {
@@ -66,6 +52,28 @@ export function TodayTaskList({
   const [isSavingQuickAdd, setIsSavingQuickAdd] = useState(false);
   const [quickError, setQuickError] = useState<string | null>(null);
   const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
+  const quickInputRef = useRef<HTMLInputElement>(null);
+
+  // Genuine `/` keyboard shortcut focuses Quick-add when no input is focused
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      e.preventDefault();
+      quickInputRef.current?.focus();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,12 +98,14 @@ export function TodayTaskList({
     }
   };
 
+  const openEntries = todayEntries.filter((e) => e.task.status !== 'completed');
+  const completedEntries = todayEntries.filter((e) => e.task.status === 'completed');
+
   const progressPct =
     todayEntries.length > 0 ? Math.round((completedCount / todayEntries.length) * 100) : 0;
 
   return (
     <div className="space-y-4">
-      {/* Error / Stale Feedback */}
       {dataError &&
         (todayEntries.length > 0 ? (
           <StaleDataBanner message={dataError} onRetry={onRetry} />
@@ -109,189 +119,195 @@ export function TodayTaskList({
 
       <section
         aria-label="Today's Tasks"
-        className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[var(--shadow-card)]"
+        className="rounded-[20px] border border-[#E6EBF3] bg-white p-5 sm:p-6 shadow-[var(--shadow-card)] space-y-5"
       >
-        {/* Header & Quick Capture */}
-        <div className="border-b border-[#E2E8F0] p-4 sm:px-5 sm:py-4 space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-3">
-              <h2 className="text-base font-semibold text-[#0F172A]">Today&apos;s plan</h2>
-              {todayEntries.length > 0 && (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-[#64748B] tabular-nums-strict">
-                    {completedCount} of {todayEntries.length} completed
-                  </span>
-                  <div
-                    className="hidden sm:block h-1.5 w-16 overflow-hidden rounded-full bg-[#F1F5F9]"
-                    aria-hidden="true"
-                  >
-                    <div
-                      className="h-full rounded-full bg-[#2563EB] transition-all duration-300"
-                      style={{ width: `${progressPct}%` }}
-                    />
-                  </div>
-                </div>
-              )}
+        {/* 1. Single Meaningful Completion Progress Bar (hidden on genuinely empty day) */}
+        {todayEntries.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-[#101632] tabular-nums-strict">
+                {completedCount} of {todayEntries.length}{' '}
+                {todayEntries.length === 1 ? 'task' : 'tasks'} completed
+              </span>
+              <span className="text-[13px] font-semibold text-[#52617D] tabular-nums-strict">
+                {progressPct}%
+              </span>
             </div>
-
-            <Link
-              to="/tasks"
-              className="text-xs font-medium text-[#2563EB] hover:underline"
+            <div
+              role="progressbar"
+              aria-valuenow={progressPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Today's task completion progress"
+              className="h-2 w-full overflow-hidden rounded-full bg-[#E8EEFC]"
             >
-              Open Tasks
-            </Link>
-          </div>
-
-          {/* Quick Inline Capture */}
-          <form onSubmit={handleSubmit}>
-            <div className="flex items-center gap-2 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1 transition-colors focus-within:border-[#2563EB] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#2563EB]/15">
-              <Plus className="h-4 w-4 text-[#64748B] shrink-0" aria-hidden="true" />
-              <input
-                type="text"
-                value={quickTitle}
-                onChange={(e) => {
-                  setQuickTitle(e.target.value);
-                  if (quickError) setQuickError(null);
-                }}
-                disabled={isSavingQuickAdd}
-                placeholder="Add a task for today…"
-                aria-label="Add a task for today"
-                className="h-8 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none disabled:opacity-60"
+              <div
+                className="h-full rounded-full bg-[#2563EB] transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
               />
+            </div>
+          </div>
+        )}
+
+        {/* 2. Quick Inline Capture */}
+        <form onSubmit={handleSubmit}>
+          <div className="flex h-11.5 items-center gap-2.5 rounded-xl border border-[#E6EBF3] bg-[#F8FAFE] px-3.5 transition-colors focus-within:border-[#2563EB] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#2563EB]/15">
+            <Plus className="h-4.5 w-4.5 shrink-0 text-[#52617D]" aria-hidden="true" />
+            <input
+              ref={quickInputRef}
+              type="text"
+              value={quickTitle}
+              onChange={(e) => {
+                setQuickTitle(e.target.value);
+                if (quickError) setQuickError(null);
+              }}
+              disabled={isSavingQuickAdd}
+              placeholder="Add a task for today…"
+              aria-label="Add a task for today"
+              className="h-full min-w-0 flex-1 bg-transparent text-sm text-[#101632] placeholder:text-[#64748B] focus:outline-none disabled:opacity-60"
+            />
+            {quickTitle.trim() ? (
               <Button
                 type="submit"
                 variant="primary"
                 size="sm"
-                disabled={!quickTitle.trim() || isSavingQuickAdd}
-                className="h-7 px-3 text-xs"
+                disabled={isSavingQuickAdd}
+                className="h-8 px-3 text-xs"
               >
                 {isSavingQuickAdd && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
                 <span>{isSavingQuickAdd ? 'Adding…' : 'Add'}</span>
               </Button>
-            </div>
-            {quickError && (
-              <p role="alert" className="mt-1.5 text-xs font-medium text-[#B91C1C]">
-                {quickError}
-              </p>
+            ) : (
+              <kbd className="hidden sm:inline-flex h-6 w-6 items-center justify-center rounded-md border border-[#E6EBF3] bg-white text-[11px] font-medium text-[#64748B]">
+                /
+              </kbd>
             )}
-            {quickFeedback && !quickError && (
-              <p role="status" className="mt-1.5 text-xs font-medium text-[#15803D]">
-                {quickFeedback}
-              </p>
-            )}
-          </form>
-
-          {/* Compact Filter Tabs — hidden on genuinely empty day */}
-          {todayEntries.length > 0 && (
-            <div
-              className="flex flex-wrap items-center gap-1 pt-0.5"
-              role="tablist"
-              aria-label="Filter today tasks by status"
-            >
-              {(
-                [
-                  { key: 'all', label: `All (${todayEntries.length})` },
-                  { key: 'todo', label: `To Do (${todoCount})` },
-                  { key: 'in_progress', label: `In Progress (${inProgressCount})` },
-                  { key: 'completed', label: `Done (${completedCount})` },
-                ] as { key: DashboardFilter; label: string }[]
-              ).map((tab) => {
-                const selected = statusFilter === tab.key;
-                return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    onClick={() => onStatusFilterChange(tab.key)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                      selected
-                        ? 'bg-[#EFF6FF] text-[#1D4ED8] font-semibold'
-                        : 'text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Distinct Loading, Populated, or Empty Body */}
-        {isLoading && todayEntries.length === 0 ? (
-          <div className="p-4">
-            <LoadingSkeleton rows={4} label="Loading today's tasks..." />
           </div>
-        ) : filteredEntries.length > 0 ? (
-          <div className="divide-y divide-[#F1F5F9]">
-            {filteredEntries.map((entry) => (
-              <TaskRow
-                key={entry.task.id}
-                task={entry.task}
-                project={projects.find((p) => p.id === entry.task.projectId)}
-                timeEntries={timeEntries}
-                activeTimer={activeTimer}
-                nowMs={nowMs}
-                contextBlocks={entry.todayBlocks}
-                contextDurationMinutes={entry.todayDurationMinutes}
-                hasNoTimeSet={entry.hasNoTimeSet}
-                hasMissedEarlierBlock={entry.hasMissedEarlierBlock}
-                workspaceTodayIso={todayIso}
-                timeFormat={timeFormat}
-                compact
-                divided
-                onToggleComplete={onToggleComplete}
-                onStartTimer={onStartTimer}
-                onPauseTimer={onPauseTimer}
-                onEditTask={onEditTask}
-              />
-            ))}
+          {quickError && (
+            <p role="alert" className="mt-1.5 text-xs font-medium text-[#B91C1C]">
+              {quickError}
+            </p>
+          )}
+          {quickFeedback && !quickError && (
+            <p role="status" className="mt-1.5 text-xs font-medium text-[#15803D]">
+              {quickFeedback}
+            </p>
+          )}
+        </form>
+
+        {/* 3. Loading Skeleton, Populated Open + Completed Lists, or Genuine Empty State */}
+        {isLoading && todayEntries.length === 0 ? (
+          <LoadingSkeleton rows={4} label="Loading today's tasks..." />
+        ) : todayEntries.length > 0 ? (
+          <div className="space-y-5">
+            {/* Open / Scheduled Tasks */}
+            {openEntries.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <h2 className="text-[13px] font-semibold text-[#52617D]">
+                    Scheduled ({openEntries.length})
+                  </h2>
+                  <Link
+                    to="/tasks"
+                    className="text-xs font-medium text-[#2563EB] hover:underline"
+                  >
+                    Open Tasks →
+                  </Link>
+                </div>
+
+                <div className="divide-y divide-[#F1F5FA] border-t border-[#F1F5FA]">
+                  {openEntries.map((entry) => (
+                    <TodayTaskRow
+                      key={entry.task.id}
+                      task={entry.task}
+                      project={projects.find((p) => p.id === entry.task.projectId)}
+                      timeEntries={timeEntries}
+                      activeTimer={activeTimer}
+                      nowMs={nowMs}
+                      todayBlocks={entry.todayBlocks}
+                      hasNoTimeSet={entry.hasNoTimeSet}
+                      hasMissedEarlierBlock={entry.hasMissedEarlierBlock}
+                      workspaceTodayIso={todayIso}
+                      timeFormat={timeFormat}
+                      onToggleComplete={onToggleComplete}
+                      onStartTimer={onStartTimer}
+                      onPauseTimer={onPauseTimer}
+                      onResumeTimer={onResumeTimer}
+                      onEditTask={onEditTask}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Completed Tasks */}
+            {completedEntries.length > 0 && (
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between px-1">
+                  <h2 className="text-[13px] font-semibold text-[#52617D]">
+                    Completed ({completedEntries.length})
+                  </h2>
+                  {openEntries.length === 0 && (
+                    <Link
+                      to="/tasks"
+                      className="text-xs font-medium text-[#2563EB] hover:underline"
+                    >
+                      Open Tasks →
+                    </Link>
+                  )}
+                </div>
+
+                <div className="divide-y divide-[#F1F5FA] border-t border-[#F1F5FA]">
+                  {completedEntries.map((entry) => (
+                    <TodayTaskRow
+                      key={entry.task.id}
+                      task={entry.task}
+                      project={projects.find((p) => p.id === entry.task.projectId)}
+                      timeEntries={timeEntries}
+                      activeTimer={activeTimer}
+                      nowMs={nowMs}
+                      todayBlocks={entry.todayBlocks}
+                      hasNoTimeSet={entry.hasNoTimeSet}
+                      hasMissedEarlierBlock={entry.hasMissedEarlierBlock}
+                      workspaceTodayIso={todayIso}
+                      timeFormat={timeFormat}
+                      onToggleComplete={onToggleComplete}
+                      onStartTimer={onStartTimer}
+                      onPauseTimer={onPauseTimer}
+                      onResumeTimer={onResumeTimer}
+                      onEditTask={onEditTask}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : dataError ? null : (
-          <div className="px-6 py-8 text-center">
-            <CheckCircle2 className="mx-auto h-6 w-6 text-[#15803D]" aria-hidden="true" />
-            <h3 className="mt-2 text-sm font-semibold text-[#0F172A]">
-              {searchQuery.trim()
-                ? 'No results for this search'
-                : todayEntries.length === 0
-                  ? 'No tasks scheduled for today'
-                  : 'No tasks in this status'}
-            </h3>
-            <p className="mt-1 text-[13px] text-[#64748B]">
-              {searchQuery.trim()
-                ? 'Try a different keyword or clear your search filter.'
-                : todayEntries.length === 0
-                  ? 'Use the quick-add input above to plan work for today.'
-                  : 'Choose another status filter or view all today tasks.'}
+          <div className="py-8 text-center">
+            <CheckCircle2 className="mx-auto h-7 w-7 text-[#16A879]" aria-hidden="true" />
+            <h2 className="mt-2.5 text-sm font-semibold text-[#101632]">
+              No tasks scheduled for today
+            </h2>
+            <p className="mt-1 text-[13px] text-[#52617D]">
+              Use the quick-add input above or press New task to plan your day.
             </p>
-            {(searchQuery.trim() && onClearSearch) || statusFilter !== 'all' ? (
-              <div className="mt-3 flex items-center justify-center gap-2">
-                {searchQuery.trim() && onClearSearch && (
-                  <Button variant="secondary" size="sm" onClick={onClearSearch}>
-                    Clear search
-                  </Button>
-                )}
-                {statusFilter !== 'all' && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => onStatusFilterChange('all')}
-                  >
-                    Show all today
-                  </Button>
-                )}
-              </div>
-            ) : null}
+            <div className="mt-3">
+              <Link
+                to="/tasks"
+                className="text-xs font-semibold text-[#2563EB] hover:underline"
+              >
+                Open Tasks →
+              </Link>
+            </div>
           </div>
         )}
 
-        {/* Separated Overdue Section */}
+        {/* 4. Separated Overdue Section when present */}
         {overdueEntries.length > 0 && (
-          <div className="border-t border-[#E2E8F0] bg-[#FEF2F2]/40 px-4 py-3 sm:px-5">
+          <div className="rounded-xl border border-[#FECACA]/70 bg-[#FEF2F2]/60 px-4 py-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[#B91C1C]">
-                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Overdue ({overdueEntries.length})</span>
               </div>
               <Link
@@ -301,6 +317,7 @@ export function TodayTaskList({
                 Review open tasks
               </Link>
             </div>
+
             <div className="mt-2 divide-y divide-[#FECACA]/50">
               {overdueEntries.slice(0, 4).map((task) => (
                 <div
@@ -312,18 +329,19 @@ export function TodayTaskList({
                       type="button"
                       role="checkbox"
                       aria-checked={false}
-                      aria-label={`Complete overdue task ${task.title}`}
+                      aria-label={`Complete overdue task "${task.title}"`}
                       onClick={() => onToggleComplete(task.id)}
-                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded border-[1.5px] border-[#CBD5E1] bg-white hover:border-[#2563EB] cursor-pointer"
+                      className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border-[1.5px] border-[#CBD5E1] bg-white hover:border-[#2563EB] cursor-pointer"
                     />
                     <Link
                       to={`/tasks/${task.id}`}
-                      className="min-w-0 flex-1 text-[13px] font-medium text-[#0F172A] hover:text-[#2563EB] break-words"
+                      className="min-w-0 flex-1 text-[13px] font-medium text-[#101632] hover:text-[#2563EB] break-words"
                     >
                       {task.title}
                     </Link>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0 pl-6.5 sm:pl-0">
+
+                  <div className="flex items-center gap-2 shrink-0 pl-7 sm:pl-0">
                     <span className="text-xs font-medium text-[#B91C1C] tabular-nums-strict">
                       {task.scheduledEndDate || task.scheduledDate}
                     </span>
@@ -331,7 +349,7 @@ export function TodayTaskList({
                       type="button"
                       onClick={() => onEditTask(task)}
                       aria-label={`Reschedule ${task.title}`}
-                      className="rounded-md px-2 py-1 text-xs font-medium text-[#2563EB] hover:bg-[#EFF6FF] cursor-pointer"
+                      className="rounded-lg px-2 py-1 text-xs font-medium text-[#2563EB] hover:bg-white cursor-pointer"
                     >
                       Reschedule
                     </button>

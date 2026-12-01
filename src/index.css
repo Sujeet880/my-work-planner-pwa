@@ -1,31 +1,36 @@
 @import "tailwindcss";
 
 @theme {
-  /* Unified DESIGN.md Palette */
-  --color-canvas: #F8FAFC;
+  /* Phase 01 Consolidated Visual Reference Palette */
+  --color-canvas: #F5F7FC;
   --color-surface: #FFFFFF;
-  --color-surface-subtle: #F1F5F9;
-  --color-surface-hover: #F1F5F9;
+  --color-surface-subtle: #F8FAFE;
+  --color-surface-hover: #F1F5FA;
+  --color-surface-selected: #E8EEFC;
+  --color-surface-soft-blue: #EFF4FF;
+  --color-surface-soft-lavender: #F0EBFC;
 
-  --color-text-primary: #0F172A;
-  --color-text-secondary: #475569;
-  --color-text-muted: #64748B;
+  --color-text-primary: #101632;
+  --color-text-secondary: #334155;
+  --color-text-muted: #52617D;
+  --color-text-subtle: #64748B;
 
-  --color-border: #E2E8F0;
+  --color-border: #E6EBF3;
   --color-border-strong: #CBD5E1;
 
   --color-primary: #2563EB;
   --color-primary-hover: #1D4ED8;
   --color-primary-pressed: #1E40AF;
-  --color-primary-subtle: #EFF6FF;
+  --color-primary-subtle: #E8EEFC;
 
   /* Backwards-compatible semantic aliases */
   --color-accent: #2563EB;
   --color-accent-hover: #1D4ED8;
-  --color-accent-soft: #EFF6FF;
+  --color-accent-soft: #EFF4FF;
   --color-focus: #2563EB;
 
   --color-success: #15803D;
+  --color-success-accent: #16A879;
   --color-success-soft: #DCFCE7;
   --color-warning: #92400E;
   --color-warning-soft: #FEF3C7;
@@ -37,16 +42,17 @@
   /* Typography */
   --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
-  /* Restrained Radii */
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-dialog: 14px;
+  /* Refined Reference Radii */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-card: 18px;
+  --radius-dialog: 16px;
 
-  /* Grounded Elevation Levels (0 - 3) */
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-elevated: 0 4px 12px rgba(15, 23, 42, 0.08);
-  --shadow-modal: 0 12px 32px rgba(15, 23, 42, 0.14);
+  /* Restrained Grounded Elevation */
+  --shadow-card: 0 2px 10px rgba(16, 22, 50, 0.03), 0 1px 2px rgba(16, 22, 50, 0.04);
+  --shadow-elevated: 0 10px 28px rgba(16, 22, 50, 0.08), 0 2px 6px rgba(16, 22, 50, 0.04);
+  --shadow-modal: 0 16px 40px rgba(16, 22, 50, 0.14);
 }
 
 :root {
@@ -66,7 +72,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Tabular numerals strictly for timers, durations, counts, and reports */
+/* Tabular numerals strictly for timers, durations, counts, and metrics */
 .tabular-nums-strict {
   font-variant-numeric: tabular-nums lining-nums;
   font-feature-settings: "tnum" 1, "lnum" 1;

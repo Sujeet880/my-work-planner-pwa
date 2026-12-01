@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, Calendar, Loader2 } from 'lucide-react';
+import { AlertCircle, Calendar, ChevronDown, Loader2 } from 'lucide-react';
 import { formatDuration } from '../../../lib/timeMath';
 import {
+  calculateDailyTrackedSummary,
   calculateWorkOverviewMetrics,
   getDateISOInTimezone,
   getReportDateRange,
@@ -10,9 +11,8 @@ import {
   type WorkOverviewPeriod,
 } from '../../../services/reportService';
 import { addDaysISO } from '../../../services/dailyPlanning';
-import { calculateDailyTrackedSummary } from '../../../services/reportService';
 import { useWorkspace } from '../../../context/WorkspaceContext';
-import type { Task, TimeEntry, ActiveTimerState } from '../../../types/models';
+import type { ActiveTimerState, Task, TimeEntry } from '../../../types/models';
 
 export interface WorkOverviewProps {
   tasks?: readonly Task[];
@@ -26,10 +26,6 @@ export interface WorkOverviewProps {
   initialPeriod?: WorkOverviewPeriod;
 }
 
-/**
- * Consolidated Activity & Progress panel merging Work Overview period metrics
- * with compact weekly tracked-time bars (eliminating duplicate summary charts).
- */
 export function WorkOverview({
   tasks: propTasks,
   timeEntries: propTimeEntries,
@@ -39,7 +35,7 @@ export function WorkOverview({
   isLoading: propIsLoading,
   error: propError,
   onRetry,
-  initialPeriod = 'today',
+  initialPeriod = 'this_week',
 }: WorkOverviewProps) {
   const workspace = useWorkspace();
 
@@ -108,11 +104,12 @@ export function WorkOverview({
       return {
         name,
         iso,
-        seconds: summary.totalSeconds,
+        savedSeconds: summary.savedSeconds,
+        totalSeconds: summary.totalSeconds,
         isToday: iso === todayIso,
       };
     });
-    const maxSec = Math.max(...days.map((day) => day.seconds), 3600);
+    const maxSec = Math.max(...days.map((day) => day.totalSeconds), 3600);
     return { weekDays: days, maxDaySeconds: maxSec };
   }, [todayIso, timeEntries, activeTimer, activeElapsedSeconds, timezone]);
 
@@ -131,37 +128,47 @@ export function WorkOverview({
 
   return (
     <section
-      aria-label="Work Overview"
-      className="rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5 shadow-[var(--shadow-card)] space-y-4"
+      aria-label="Activity summary"
+      className="rounded-[18px] border border-[#E6EBF3] bg-white p-5 shadow-[var(--shadow-card)] space-y-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h2 className="text-base font-semibold text-[#0F172A]">Activity &amp; progress</h2>
+          <div className="relative inline-flex items-center">
+            <select
+              value={period}
+              onChange={(e) => setPeriod(e.target.value as WorkOverviewPeriod)}
+              aria-label="Filter activity summary period"
+              className="appearance-none rounded-lg bg-transparent py-1 pr-6 text-[18px] font-semibold tracking-tight text-[#101632] hover:text-[#2563EB] focus:outline-none cursor-pointer"
+            >
+              <option value="this_week">This Week</option>
+              <option value="today">Today</option>
+              <option value="this_month">This Month</option>
+              <option value="all_time">All Time</option>
+              <option value="custom">Custom Range</option>
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-0.5 h-4 w-4 text-[#52617D]"
+              aria-hidden="true"
+            />
+          </div>
+
           {isLoading && (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2563EB]" aria-hidden="true" />
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <select
-            value={period}
-            onChange={(e) => setPeriod(e.target.value as WorkOverviewPeriod)}
-            aria-label="Filter work overview period"
-            className="h-8 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs font-medium text-[#0F172A] hover:border-[#94A3B8] focus:border-[#2563EB] focus:outline-none cursor-pointer"
-          >
-            <option value="today">Today</option>
-            <option value="this_week">This Week</option>
-            <option value="this_month">This Month</option>
-            <option value="all_time">All Time</option>
-            <option value="custom">Custom Range</option>
-          </select>
-        </div>
+        <Link
+          to="/reports"
+          className="text-xs font-semibold text-[#2563EB] hover:underline"
+        >
+          View report →
+        </Link>
       </div>
 
       {period === 'custom' && (
-        <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2.5">
+        <div className="rounded-xl border border-[#E6EBF3] bg-[#F8FAFE] p-2.5">
           <div className="flex items-center gap-2 text-xs">
-            <Calendar className="h-3.5 w-3.5 shrink-0 text-[#64748B]" aria-hidden="true" />
+            <Calendar className="h-3.5 w-3.5 shrink-0 text-[#52617D]" aria-hidden="true" />
             <div className="flex flex-1 items-center gap-1.5">
               <input
                 type="date"
@@ -169,16 +176,16 @@ export function WorkOverview({
                 max={customEnd}
                 onChange={(e) => handleStartChange(e.target.value)}
                 aria-label="Custom start date"
-                className="w-full min-w-0 rounded-md border border-[#CBD5E1] bg-white px-2 py-1 text-xs text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                className="w-full min-w-0 rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs text-[#101632] focus:border-[#2563EB] focus:outline-none"
               />
-              <span className="text-xs text-[#64748B]">to</span>
+              <span className="text-xs text-[#52617D]">to</span>
               <input
                 type="date"
                 value={customEnd}
                 min={customStart}
                 onChange={(e) => handleEndChange(e.target.value)}
                 aria-label="Custom end date"
-                className="w-full min-w-0 rounded-md border border-[#CBD5E1] bg-white px-2 py-1 text-xs text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                className="w-full min-w-0 rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs text-[#101632] focus:border-[#2563EB] focus:outline-none"
               />
             </div>
           </div>
@@ -188,13 +195,13 @@ export function WorkOverview({
       {effectiveError && (
         <div
           role="alert"
-          className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-3 text-xs text-[#991B1B] flex items-center justify-between gap-2"
+          className="flex items-center justify-between gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3 text-xs text-[#991B1B]"
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex min-w-0 items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 text-[#B91C1C]" aria-hidden="true" />
             <span>
               {tasks.length > 0 || timeEntries.length > 0
-                ? 'Could not refresh overview. Existing totals may be out of date.'
+                ? 'Could not refresh summary. Existing totals may be out of date.'
                 : effectiveError}
             </span>
           </div>
@@ -202,7 +209,7 @@ export function WorkOverview({
             <button
               type="button"
               onClick={effectiveRetry}
-              className="font-medium underline hover:text-[#7F1D1D] cursor-pointer shrink-0"
+              className="shrink-0 font-semibold underline hover:text-[#7F1D1D] cursor-pointer"
             >
               Retry
             </button>
@@ -212,84 +219,64 @@ export function WorkOverview({
 
       {(!effectiveError || tasks.length > 0 || timeEntries.length > 0) && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-              <div className="text-xs text-[#64748B]">Tracked time</div>
-              <div className="mt-1 flex items-center gap-1.5 text-lg font-semibold text-[#0F172A] tabular-nums-strict whitespace-nowrap">
-                <span>{formatDuration(metrics.trackedSeconds)}</span>
-                {metrics.isTimerRunningInPeriod && (
-                  <span
-                    title="Active timer is included in this total"
-                    className="inline-flex items-center rounded bg-[#DCFCE7] px-1.5 py-0.5 text-[10px] font-medium text-[#15803D]"
-                  >
-                    Live
-                  </span>
-                )}
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <div className="text-2xl sm:text-[26px] font-bold tracking-tight text-[#101632] tabular-nums-strict leading-tight">
+                {formatDuration(metrics.savedSeconds)}
               </div>
+              <div className="mt-0.5 text-xs text-[#52617D]">Tracked time</div>
+              {metrics.isTimerRunningInPeriod && metrics.liveSeconds > 0 && (
+                <div className="mt-1 inline-flex items-center rounded-md bg-[#EFF4FF] px-1.5 py-0.5 text-[11px] font-medium text-[#2563EB] tabular-nums-strict">
+                  +{formatDuration(metrics.liveSeconds)} live
+                </div>
+              )}
             </div>
 
-            <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-              <div className="text-xs text-[#64748B]">Tasks completed</div>
-              <div className="mt-1 text-lg font-semibold text-[#0F172A] tabular-nums-strict">
-                {metrics.completedTasksCount}
-                <span className="text-xs font-normal text-[#64748B]">
-                  {' '}/ {metrics.totalTasksCount}
-                </span>
+            <div>
+              <div className="text-2xl sm:text-[26px] font-bold tracking-tight text-[#101632] tabular-nums-strict leading-tight">
+                {metrics.totalTasksCount > 0 ? `${completionPct}%` : '—'}
               </div>
+              <div className="mt-0.5 text-xs text-[#52617D]">Tasks completed</div>
+              {metrics.totalTasksCount > 0 && (
+                <div className="mt-0.5 text-[11px] text-[#64748B] tabular-nums-strict">
+                  {metrics.completedTasksCount} of {metrics.totalTasksCount}
+                </div>
+              )}
             </div>
           </div>
 
-          {metrics.totalTasksCount > 0 && (
-            <div className="space-y-1.5">
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
-                <div
-                  className="h-full rounded-full bg-[#2563EB] transition-all duration-300"
-                  style={{ width: `${completionPct}%` }}
-                />
-              </div>
-              <div className="flex items-center justify-between text-xs text-[#64748B] tabular-nums-strict">
-                <span>{completionPct}% completed</span>
-                <span>{metrics.remainingTasksCount} remaining</span>
-              </div>
-            </div>
-          )}
-
-          {/* Compact 7-day trend bar strip */}
-          <div className="border-t border-[#E2E8F0] pt-3.5">
-            <div className="flex items-center justify-between text-xs mb-2.5">
-              <span className="font-medium text-[#475569]">This week</span>
-              <Link to="/reports" className="font-medium text-[#2563EB] hover:underline">
-                Full reports
-              </Link>
-            </div>
-            <div className="grid grid-cols-7 gap-1.5 items-end h-14">
+          {/* Restrained 7-day blue bar chart */}
+          <div className="pt-1">
+            <div className="grid h-16 grid-cols-7 items-end gap-2">
               {weekDays.map((day) => {
                 const heightPercent =
-                  maxDaySeconds > 0
-                    ? Math.max(12, Math.round((day.seconds / maxDaySeconds) * 100))
-                    : 12;
+                  day.totalSeconds > 0 && maxDaySeconds > 0
+                    ? Math.max(18, Math.round((day.totalSeconds / maxDaySeconds) * 100))
+                    : 10;
+
                 return (
                   <div
                     key={day.iso}
-                    className="flex flex-col items-center gap-1 h-full justify-end"
-                    title={`${day.name}: ${formatDuration(day.seconds)}`}
+                    className="flex h-full flex-col items-center justify-end gap-1.5"
+                    title={`${day.name}: ${formatDuration(day.totalSeconds)}`}
+                    aria-label={`${day.name}: ${formatDuration(day.totalSeconds)}`}
                   >
                     <div
-                      className={`w-full max-w-[20px] rounded-sm transition-colors ${
+                      className={`w-full max-w-[26px] rounded-md transition-all duration-200 ${
                         day.isToday
                           ? 'bg-[#2563EB]'
-                          : day.seconds > 0
-                            ? 'bg-[#93C5FD]'
-                            : 'bg-[#E2E8F0]'
+                          : day.totalSeconds > 0
+                            ? 'bg-[#A9C5F8]'
+                            : 'bg-[#EFF4FF]'
                       }`}
                       style={{ height: `${heightPercent}%` }}
                     />
                     <span
                       className={`text-[11px] leading-none ${
-                        day.isToday ? 'font-semibold text-[#2563EB]' : 'text-[#64748B]'
+                        day.isToday ? 'font-semibold text-[#101632]' : 'text-[#52617D]'
                       }`}
                     >
-                      {day.name.slice(0, 2)}
+                      {day.name}
                     </span>
                   </div>
                 );

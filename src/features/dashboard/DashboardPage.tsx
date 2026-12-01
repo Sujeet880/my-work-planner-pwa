@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useAuth } from '../../context/AuthContext';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import {
   formatDateHeaderInTimezone,
@@ -6,15 +7,31 @@ import {
 } from '../../services/dailyPlanning';
 import { DashboardHeader } from './components/DashboardHeader';
 import { ActiveTaskCard } from './components/ActiveTaskCard';
-import { TodayTaskList, type DashboardFilter } from './components/TodayTaskList';
-import { UpcomingTasks } from './components/UpcomingTasks';
+import { TodayTaskList } from './components/TodayTaskList';
+import { TodayScheduleCard } from './components/TodayScheduleCard';
 import { WorkOverview } from './components/WorkOverview';
 
+function getTimezoneGreeting(timezone: string, firstName?: string): string {
+  try {
+    const hourStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      hour: 'numeric',
+      hour12: false,
+    }).format(new Date());
+    const hour = Number(hourStr);
+    const salutation =
+      hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    return firstName ? `${salutation}, ${firstName}` : salutation;
+  } catch {
+    return firstName ? `Welcome, ${firstName}` : '';
+  }
+}
+
 export function DashboardPage() {
+  const { user, profile: authProfile } = useAuth();
   const {
     profile,
     calendarConnection,
-    unreadClientActivityCount,
     tasks,
     calendarBlocks,
     projects,
@@ -36,10 +53,22 @@ export function DashboardPage() {
     saveTask,
   } = useWorkspace();
 
-  const [statusFilter, setStatusFilter] = useState<DashboardFilter>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-
   const timezone = profile.timezone || 'Asia/Kolkata';
+
+  const firstName = useMemo(() => {
+    const raw =
+      profile?.fullName?.trim() ||
+      authProfile?.fullName?.trim() ||
+      (typeof user?.user_metadata?.full_name === 'string'
+        ? user.user_metadata.full_name.trim()
+        : '');
+    return raw ? raw.split(/\s+/)[0] : '';
+  }, [profile?.fullName, authProfile?.fullName, user?.user_metadata?.full_name]);
+
+  const greeting = useMemo(
+    () => getTimezoneGreeting(timezone, firstName),
+    [timezone, firstName]
+  );
 
   const snapshot = useMemo(
     () =>
@@ -55,35 +84,6 @@ export function DashboardPage() {
   const formattedDate = useMemo(
     () => formatDateHeaderInTimezone(timezone),
     [timezone]
-  );
-
-  const filteredTodayEntries = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return snapshot.todayEntries.filter((entry) => {
-      if (statusFilter !== 'all' && entry.task.status !== statusFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        entry.task.title.toLowerCase().includes(q) ||
-        entry.task.description?.toLowerCase().includes(q)
-      );
-    });
-  }, [snapshot.todayEntries, statusFilter, searchQuery]);
-
-  const filteredOverdueEntries = useMemo(() => {
-    if (!searchQuery.trim()) return snapshot.overdueEntries;
-    const q = searchQuery.trim().toLowerCase();
-    return snapshot.overdueEntries.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        t.description?.toLowerCase().includes(q)
-    );
-  }, [snapshot.overdueEntries, searchQuery]);
-
-  const upcomingPreview = useMemo(
-    () => snapshot.upcomingEntries.slice(0, 4),
-    [snapshot.upcomingEntries]
   );
 
   const quickStartCandidate = useMemo(
@@ -133,55 +133,54 @@ export function DashboardPage() {
   );
 
   return (
-    <div className="space-y-5 sm:space-y-6">
+    <div className="space-y-6">
       <DashboardHeader
+        greeting={greeting}
         formattedDate={formattedDate}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
         onNewTask={() => openCreateTaskDrawer(todayIso)}
-        unreadNotificationCount={unreadClientActivityCount}
       />
 
-      {/* When timer is active (running/paused), elevate focus bar cleanly at top */}
-      {activeTimer && focusPanel}
+      {/* Mobile & Tablet Active Timer (< 1280px): elevated above Today's tasks */}
+      {activeTimer && <div className="xl:hidden">{focusPanel}</div>}
 
-      {/* Content-first 67% / 33% grid at xl (>= 1280px); stacked cleanly at intermediate widths */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 xl:items-start">
-        <div className="space-y-4 xl:col-span-8">
+      {/* Desktop 62% / 38% asymmetric layout at >= 1280px; stacked cleanly below */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(340px,1fr)] xl:items-start">
+        {/* Primary Task Workspace */}
+        <div className="space-y-5 min-w-0">
           <TodayTaskList
             todayEntries={snapshot.todayEntries}
-            filteredEntries={filteredTodayEntries}
-            overdueEntries={filteredOverdueEntries}
+            overdueEntries={snapshot.overdueEntries}
             projects={projects}
             timeEntries={timeEntries}
             activeTimer={activeTimer}
             nowMs={nowMs}
-            statusFilter={statusFilter}
-            todoCount={snapshot.counts.todayTodo}
-            inProgressCount={snapshot.counts.todayInProgress}
             completedCount={snapshot.counts.todayCompleted}
             timeFormat={profile.timeFormat}
             todayIso={todayIso}
             isLoading={isLoadingData}
             dataError={dataError}
-            searchQuery={searchQuery}
-            onClearSearch={() => setSearchQuery('')}
             onRetry={refreshData}
-            onStatusFilterChange={setStatusFilter}
             onToggleComplete={toggleTaskCompletion}
             onStartTimer={startTaskTimer}
             onPauseTimer={pauseActiveTimer}
+            onResumeTimer={resumeActiveTimer}
             onEditTask={openEditTaskDrawer}
             onQuickAdd={handleQuickAdd}
           />
 
-          {/* Quiet idle focus prompt lives below Today's tasks so Today remains primary */}
-          {!activeTimer && focusPanel}
+          {/* Mobile & Tablet Idle Focus Prompt (< 1280px): placed cleanly below Today's tasks */}
+          {!activeTimer && <div className="xl:hidden">{focusPanel}</div>}
         </div>
 
-        <div className="space-y-4 xl:col-span-4">
-          <UpcomingTasks
-            upcomingEntries={upcomingPreview}
+        {/* Supporting Right Column */}
+        <div className="space-y-5 min-w-0">
+          {/* Desktop Focus Session Card always sits at the top of the supporting column */}
+          <div className="hidden xl:block">{focusPanel}</div>
+
+          <TodayScheduleCard
+            todayEntries={snapshot.todayEntries}
+            upcomingEntries={snapshot.upcomingEntries}
+            projects={projects}
             todayIso={todayIso}
             dateFormat={profile.dateFormat}
             timeFormat={profile.timeFormat}
